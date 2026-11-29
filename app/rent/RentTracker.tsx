@@ -27,6 +27,49 @@ function currentMonthStr() {
   return new Date().toISOString().slice(0, 7);
 }
 
+/** Lease renewal date: 3 months before lease end (clamped to month end, e.g. May 31 → Feb 28). */
+function renewalDate(leaseEnd: string | null): string | null {
+  if (!leaseEnd) return null;
+  const [y, m, d] = leaseEnd.slice(0, 10).split('-').map(Number);
+  if (!y || !m || !d) return null;
+  const dt = new Date(y, m - 1 - 3, d);
+  if (dt.getDate() !== d) dt.setDate(0);
+  return dt.toLocaleDateString('en-CA');
+}
+
+type RenewalState = 'expired' | 'due' | 'soon' | 'ok';
+
+function renewalState(leaseEnd: string | null): RenewalState | null {
+  const renewal = renewalDate(leaseEnd);
+  if (!leaseEnd || !renewal) return null;
+  const today = new Date().toLocaleDateString('en-CA');
+  if (leaseEnd < today) return 'expired';
+  if (renewal <= today) return 'due';
+  const in30 = new Date(Date.now() + 30 * 86_400_000).toLocaleDateString('en-CA');
+  return renewal <= in30 ? 'soon' : 'ok';
+}
+
+const RENEWAL_CONFIG: Record<RenewalState, { label: string; cls: string }> = {
+  expired: { label: 'Lease expired', cls: 'bg-red-50 text-red-600'        },
+  due:     { label: 'Renewal due',   cls: 'bg-amber-100 text-amber-700'   },
+  soon:    { label: 'Within 30 days', cls: 'bg-yellow-50 text-yellow-700' },
+  ok:      { label: '',               cls: 'text-slate-500'               },
+};
+
+function RenewalBadge({ leaseEnd }: { leaseEnd: string | null }) {
+  const date = renewalDate(leaseEnd);
+  const state = renewalState(leaseEnd);
+  if (!date || !state) return <span className="text-slate-300 text-xs">—</span>;
+  const cfg = RENEWAL_CONFIG[state];
+  if (state === 'ok') return <span className="text-xs text-slate-500">{date}</span>;
+  return (
+    <span className={`inline-flex flex-col px-2 py-0.5 rounded-lg text-xs font-semibold ${cfg.cls}`} title={cfg.label}>
+      {date}
+      <span className="text-[10px] font-bold uppercase tracking-wide opacity-80">{cfg.label}</span>
+    </span>
+  );
+}
+
 const PROPERTY_TYPES = ['Residential', 'Single Family', 'Multi-Family', 'Condo', 'Townhouse', 'Commercial', 'Mixed Use'];
 
 const STATUS_CONFIG: Record<string, { label: string; bg: string; text: string; dot: string }> = {
@@ -408,6 +451,7 @@ export default function RentTracker({
                     <h3 className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-3">Lease Details</h3>
                     <DR label="Start Date" value={selectedUnit.lease_start} />
                     <DR label="End Date" value={selectedUnit.lease_end} />
+                    <DR label="Renewal Date" value={<RenewalBadge leaseEnd={selectedUnit.lease_end} />} />
                     <DR label="Due Day" value={selectedUnit.rent_due_day ? `${selectedUnit.rent_due_day}${['st','nd','rd'][selectedUnit.rent_due_day-1]||'th'} of month` : '—'} />
                   </div>
                   <div className="bg-slate-50 rounded-xl p-4">
@@ -555,6 +599,9 @@ export default function RentTracker({
                         <th className="text-left text-xs font-semibold text-slate-500 px-6 py-3">Property</th>
                         <th className="text-left text-xs font-semibold text-slate-500 px-4 py-3">Tenant</th>
                         <th className="text-right text-xs font-semibold text-slate-500 px-4 py-3">Monthly Rent</th>
+                        <th className="text-left text-xs font-semibold text-slate-500 px-4 py-3">Lease Start</th>
+                        <th className="text-left text-xs font-semibold text-slate-500 px-4 py-3">Lease End</th>
+                        <th className="text-left text-xs font-semibold text-slate-500 px-4 py-3" title="3 months before lease end">Renewal Date</th>
                         <th className="text-left text-xs font-semibold text-slate-500 px-4 py-3">Status</th>
                         <th className="text-left text-xs font-semibold text-slate-500 px-4 py-3">This Month</th>
                         <th className="text-left text-xs font-semibold text-slate-500 px-4 py-3">Last Payment</th>
@@ -573,6 +620,9 @@ export default function RentTracker({
                               {u.tenant_first_name ? `${u.tenant_first_name} ${u.tenant_last_name}` : <span className="text-slate-300">—</span>}
                             </td>
                             <td className="px-4 py-3.5 text-right font-semibold text-slate-700">{currency(u.monthly_rent)}</td>
+                            <td className="px-4 py-3.5 text-slate-500 text-xs whitespace-nowrap">{u.lease_start ?? '—'}</td>
+                            <td className="px-4 py-3.5 text-slate-500 text-xs whitespace-nowrap">{u.lease_end ?? '—'}</td>
+                            <td className="px-4 py-3.5 whitespace-nowrap"><RenewalBadge leaseEnd={u.lease_end} /></td>
                             <td className="px-4 py-3.5">
                               <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold ${sc.bg} ${sc.text}`}>
                                 <span className={`w-1.5 h-1.5 rounded-full ${sc.dot}`} />{sc.label}
@@ -603,6 +653,14 @@ export default function RentTracker({
                           <div className="min-w-0">
                             <p className="font-semibold text-slate-800 truncate">{u.address}{u.unit_number ? ` · ${u.unit_number}` : ''}</p>
                             <p className="text-xs text-slate-400 mt-0.5">{u.tenant_first_name ? `${u.tenant_first_name} ${u.tenant_last_name}` : 'Vacant'}</p>
+                            {(u.lease_start || u.lease_end) && (
+                              <p className="text-xs text-slate-400 mt-0.5">Lease {u.lease_start ?? '—'} → {u.lease_end ?? '—'}</p>
+                            )}
+                            {u.lease_end && (
+                              <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-400">
+                                Renewal <RenewalBadge leaseEnd={u.lease_end} />
+                              </div>
+                            )}
                           </div>
                           <div className="text-right shrink-0">
                             <p className="font-bold text-slate-700 text-sm">{currency(u.monthly_rent)}<span className="text-xs text-slate-400">/mo</span></p>
