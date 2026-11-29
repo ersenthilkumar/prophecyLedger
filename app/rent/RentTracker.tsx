@@ -11,6 +11,22 @@ import {
 import { signOutAction } from '@/app/actions/auth';
 import { LogoMark } from '@/app/components/Logo';
 import type { RentUnit, RentPayment, RentAlert, RentLease } from '@/app/actions/rent';
+import { SortableHeader, sortRows, useSort } from '@/app/components/SortableHeader';
+
+type UnitSortKey =
+  | 'property' | 'tenant' | 'monthly_rent' | 'lease_start' | 'lease_end'
+  | 'renewal' | 'status' | 'this_month' | 'last_payment';
+const UNIT_COLUMNS: { key: UnitSortKey; label: string; align?: 'left' | 'right'; title?: string }[] = [
+  { key: 'property',     label: 'Property' },
+  { key: 'tenant',       label: 'Tenant' },
+  { key: 'monthly_rent', label: 'Monthly Rent', align: 'right' },
+  { key: 'lease_start',  label: 'Lease Start' },
+  { key: 'lease_end',    label: 'Lease End' },
+  { key: 'renewal',      label: 'Renewal Date', title: '3 months before lease end' },
+  { key: 'status',       label: 'Status' },
+  { key: 'this_month',   label: 'This Month' },
+  { key: 'last_payment', label: 'Last Payment' },
+];
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -215,6 +231,19 @@ export default function RentTracker({
     const tenant = `${u.tenant_first_name ?? ''} ${u.tenant_last_name ?? ''}`.toLowerCase();
     const matchSearch = !q || u.address.toLowerCase().includes(q) || tenant.includes(q) || (u.unit_number ?? '').toLowerCase().includes(q);
     return matchStatus && matchSearch;
+  });
+
+  const { sortKey, sortDir, toggleSort } = useSort<UnitSortKey>();
+  const sorted = sortRows(filtered, sortKey, sortDir, {
+    property:     u => `${u.address} ${u.unit_number ?? ''}`.trim(),
+    tenant:       u => (u.tenant_first_name ? `${u.tenant_last_name ?? ''} ${u.tenant_first_name}`.trim() : null),
+    monthly_rent: u => u.monthly_rent,
+    lease_start:  u => u.lease_start,
+    lease_end:    u => u.lease_end,
+    renewal:      u => renewalDate(u.lease_end),
+    status:       u => STATUS_CONFIG[u.status]?.label ?? u.status,
+    this_month:   u => (u.status === 'active' ? (u.current_month_paid ? 1 : 0) : null),
+    last_payment: u => u.last_payment_date,
   });
 
   const activeUnits      = units.filter(u => u.status === 'active');
@@ -730,19 +759,15 @@ export default function RentTracker({
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="border-b border-slate-100 bg-slate-50">
-                        <th className="text-left text-xs font-semibold text-slate-500 px-6 py-3">Property</th>
-                        <th className="text-left text-xs font-semibold text-slate-500 px-4 py-3">Tenant</th>
-                        <th className="text-right text-xs font-semibold text-slate-500 px-4 py-3">Monthly Rent</th>
-                        <th className="text-left text-xs font-semibold text-slate-500 px-4 py-3">Lease Start</th>
-                        <th className="text-left text-xs font-semibold text-slate-500 px-4 py-3">Lease End</th>
-                        <th className="text-left text-xs font-semibold text-slate-500 px-4 py-3" title="3 months before lease end">Renewal Date</th>
-                        <th className="text-left text-xs font-semibold text-slate-500 px-4 py-3">Status</th>
-                        <th className="text-left text-xs font-semibold text-slate-500 px-4 py-3">This Month</th>
-                        <th className="text-left text-xs font-semibold text-slate-500 px-4 py-3">Last Payment</th>
+                        {UNIT_COLUMNS.map((c, i) => (
+                          <SortableHeader key={c.key} label={c.label} sortKey={c.key} title={c.title}
+                            align={c.align} activeKey={sortKey} dir={sortDir} onSort={toggleSort}
+                            className={i === 0 ? 'px-6 py-3' : 'px-4 py-3'} />
+                        ))}
                       </tr>
                     </thead>
                     <tbody>
-                      {filtered.map(u => {
+                      {sorted.map(u => {
                         const sc = STATUS_CONFIG[u.status] ?? STATUS_CONFIG.active;
                         return (
                           <tr key={u.id} onClick={() => openDetail(u)} className="border-b border-slate-50 hover:bg-indigo-50/30 cursor-pointer transition-colors">
@@ -779,7 +804,7 @@ export default function RentTracker({
 
                 {/* Mobile cards */}
                 <div className="md:hidden divide-y divide-slate-100">
-                  {filtered.map(u => {
+                  {sorted.map(u => {
                     const sc = STATUS_CONFIG[u.status] ?? STATUS_CONFIG.active;
                     return (
                       <div key={u.id} onClick={() => openDetail(u)} className="px-5 py-4 cursor-pointer hover:bg-indigo-50/30 transition-colors">

@@ -8,12 +8,25 @@ import { signOutAction } from '../actions/auth';
 import { LogoMark } from './Logo';
 import type { LoanRecord, LoanAlert } from '../actions';
 import { expectedInterest, todayYMD } from '@/lib/interest';
+import { SortableHeader, sortRows, useSort } from './SortableHeader';
 
 type Step = 1 | 2 | 3;
 
 const LOAN_TYPES     = ['Hard Money', 'Bridge', 'Conventional', 'FHA', 'VA', 'DSCR', 'Interest Only', 'Other'];
 const PROPERTY_TYPES = ['Single Family', 'Multi-Family', 'Commercial', 'Land', 'Condo', 'Mixed Use'];
 const STATUSES = ['application', 'in_review', 'approved', 'active', 'paid_off', 'defaulted'] as const;
+
+type LoanSortKey = 'loan_number' | 'borrower' | 'property' | 'loan_amount' | 'ltv' | 'rate' | 'term' | 'status';
+const LOAN_COLUMNS: { key: LoanSortKey; label: string }[] = [
+  { key: 'loan_number', label: 'Loan #' },
+  { key: 'borrower',    label: 'Borrower' },
+  { key: 'property',    label: 'Property' },
+  { key: 'loan_amount', label: 'Loan Amount' },
+  { key: 'ltv',         label: 'LTV' },
+  { key: 'rate',        label: 'Rate' },
+  { key: 'term',        label: 'Term' },
+  { key: 'status',      label: 'Status' },
+];
 
 const STATUS_CONFIG: Record<string, { label: string; bg: string; text: string; dot: string }> = {
   application: { label: 'Application', bg: 'bg-slate-100',  text: 'text-slate-600',   dot: 'bg-slate-400'   },
@@ -100,6 +113,19 @@ export default function LoanTracker({ initialLoans, alerts, userName }: { initia
       || (l.property_address ?? '').toLowerCase().includes(q)
       || (l.loan_number ?? '').toLowerCase().includes(q);
     return matchStatus && matchSearch;
+  });
+
+  const { sortKey, sortDir, toggleSort } = useSort<LoanSortKey>();
+  const sorted = sortRows(filtered, sortKey, sortDir, {
+    loan_number: l => l.loan_number,
+    borrower:    l => `${l.last_name} ${l.first_name}`,
+    property:    l => `${l.property_address ?? ''} ${l.property_city ?? ''}`.trim(),
+    loan_amount: l => l.loan_amount,
+    ltv:         l => (l.estimated_value ? l.loan_amount / l.estimated_value : null),
+    rate:        l => l.interest_rate,
+    term:        l => l.loan_term,
+    // pipeline order: application → in review → approved → active → paid off → defaulted
+    status:      l => Object.keys(STATUS_CONFIG).indexOf(l.status),
   });
 
   const activeLoans    = loans.filter(l => l.status === 'active');
@@ -539,7 +565,7 @@ export default function LoanTracker({ initialLoans, alerts, userName }: { initia
                 </div>
               ) : (
                 <div className="divide-y divide-slate-50">
-                  {filtered.map(loan => {
+                  {sorted.map(loan => {
                     const sc = STATUS_CONFIG[loan.status] ?? STATUS_CONFIG.application;
                     return (
                       <div key={loan.id} onClick={() => setSelectedLoan(loan)}
@@ -579,9 +605,11 @@ export default function LoanTracker({ initialLoans, alerts, userName }: { initia
               <table className="w-full text-sm">
                 <thead>
                   <tr className="bg-slate-50/80 border-b border-slate-100">
-                    {['Loan #', 'Borrower', 'Property', 'Loan Amount', 'LTV', 'Rate', 'Term', 'Status', ''].map(h => (
-                      <th key={h} className="text-left text-[10.5px] font-bold text-slate-400 uppercase tracking-[0.1em] px-5 py-3.5 whitespace-nowrap">{h}</th>
+                    {LOAN_COLUMNS.map(c => (
+                      <SortableHeader key={c.key} label={c.label} sortKey={c.key}
+                        activeKey={sortKey} dir={sortDir} onSort={toggleSort} className="px-5 py-3.5" />
                     ))}
+                    <th className="px-5 py-3.5" />
                   </tr>
                 </thead>
                 <tbody>
@@ -594,7 +622,7 @@ export default function LoanTracker({ initialLoans, alerts, userName }: { initia
                         </div>
                       </td>
                     </tr>
-                  ) : filtered.map((loan, idx) => {
+                  ) : sorted.map((loan, idx) => {
                     const sc = STATUS_CONFIG[loan.status] ?? STATUS_CONFIG.application;
                     return (
                       <tr key={loan.id} onClick={() => setSelectedLoan(loan)}
