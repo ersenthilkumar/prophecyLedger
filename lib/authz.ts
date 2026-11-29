@@ -23,7 +23,7 @@ export type Perm =
   | 'loan.create' | 'loan.edit_terms' | 'loan.edit_borrower' | 'loan.status' | 'loan.delete'
   | 'payment.record' | 'payment.waive_fee' | 'payment.edit' | 'payment.delete'
   | 'approvals.decide' | 'bank.manage' | 'reminders.send' | 'rent.manage'
-  | 'audit.view' | 'users.manage';
+  | 'audit.view' | 'reports.export' | 'users.manage';
 
 const A: Mode = 'allow', R: Mode = 'request', D: Mode = 'deny';
 
@@ -43,6 +43,7 @@ const MATRIX: Record<Perm, { label: string; modes: [Mode, Mode, Mode, Mode, Mode
   'reminders.send':     { label: 'Send borrower reminders',        modes: [A, A, A, D, D] },
   'rent.manage':        { label: 'Manage rent properties',         modes: [A, A, A, D, D] },
   'audit.view':         { label: 'View the audit log',             modes: [A, A, D, A, D] },
+  'reports.export':     { label: 'Export reports with borrower details', modes: [A, A, D, A, D] },
   'users.manage':       { label: 'Manage users and roles',         modes: [A, D, D, D, D] },
 };
 
