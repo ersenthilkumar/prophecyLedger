@@ -12,6 +12,7 @@ import type { LoanRecord, Payment } from '@/app/actions';
 import { interestOwed, interestForMonth, monthKey, monthLabel, todayYMD } from '@/lib/interest';
 
 const STATUSES = ['application', 'in_review', 'approved', 'active', 'paid_off', 'defaulted'] as const;
+const DEFAULT_LATE_FEE = 50;
 const LOAN_TYPES = ['Hard Money', 'Bridge', 'Conventional', 'FHA', 'VA', 'DSCR', 'Interest Only', 'Other'];
 const PROPERTY_TYPES = ['Single Family', 'Multi-Family', 'Commercial', 'Land', 'Condo', 'Mixed Use'];
 
@@ -96,6 +97,8 @@ export default function LedgerView({ loan, payments: initialPayments }: { loan: 
   const [amtInput, setAmtInput]        = useState('');
   const [principalInput, setPrincipal] = useState('');
   const [interestInput, setInterest]   = useState('');
+  const [lateFeeInput, setLateFee]     = useState(DEFAULT_LATE_FEE.toFixed(2));
+  const [lateFeeWaived, setLateFeeWaived] = useState(false);
   const today = todayYMD();
   const [payDate, setPayDate]          = useState(today);
 
@@ -121,6 +124,8 @@ export default function LedgerView({ loan, payments: initialPayments }: { loan: 
     setAmtInput('');
     setPrincipal('');
     setInterest(dueFor(month, today).toFixed(2));
+    setLateFee(DEFAULT_LATE_FEE.toFixed(2));
+    setLateFeeWaived(false);
     setFormError('');
     setShowAdd(true);
   }
@@ -131,16 +136,28 @@ export default function LedgerView({ loan, payments: initialPayments }: { loan: 
     splitAmount(amtInput, dueFor(month, payDate));
   }
 
-  function splitAmount(val: string, interestDue: number) {
+  // Amount paid is applied to the late fee first, then interest, then principal
+  function splitAmount(val: string, interestDue: number, fee: string = lateFeeWaived ? '0' : lateFeeInput) {
     const amt = parseFloat(val) || 0;
-    const interest = val ? Math.min(amt, interestDue) : interestDue;
+    const remaining = Math.max(0, amt - (parseFloat(fee) || 0));
+    const interest = val ? Math.min(remaining, interestDue) : interestDue;
     setInterest(interest.toFixed(2));
-    setPrincipal(isInterestOnly ? '0.00' : Math.max(0, amt - interest).toFixed(2));
+    setPrincipal(isInterestOnly ? '0.00' : Math.max(0, remaining - interest).toFixed(2));
   }
 
   function handleAmountChange(val: string) {
     setAmtInput(val);
     splitAmount(val, interestDue);
+  }
+
+  function handleLateFeeChange(val: string) {
+    setLateFee(val);
+    splitAmount(amtInput, interestDue, val);
+  }
+
+  function handleWaiveChange(waived: boolean) {
+    setLateFeeWaived(waived);
+    splitAmount(amtInput, interestDue, waived ? '0' : lateFeeInput);
   }
 
   function handleDateChange(val: string) {
@@ -157,6 +174,14 @@ export default function LedgerView({ loan, payments: initialPayments }: { loan: 
     setFormError('');
     const fd = new FormData(formRef.current);
     fd.set('loan_id', String(loan.id));
+    const waivedFee = parseFloat(lateFeeInput) || 0;
+    if (lateFeeWaived) {
+      // Record no fee, but keep a trace of what was waived in the notes
+      fd.set('late_fee', '0');
+      const note = `Late fee waived${waivedFee > 0 ? ` (${currency(waivedFee)})` : ''}`;
+      const existing = ((fd.get('notes') as string) ?? '').trim();
+      fd.set('notes', existing ? `${existing} · ${note}` : note);
+    }
     startTransition(async () => {
       const res = await addPayment(fd);
       if (res.ok) { setShowAdd(false); router.refresh(); }
@@ -855,7 +880,17 @@ export default function LedgerView({ loan, payments: initialPayments }: { loan: 
                 <div>
                   <label className="block text-xs font-bold text-slate-500 mb-1.5">Late Fee ($)</label>
                   <input type="number" name="late_fee" step="0.01" placeholder="0.00"
-                    className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent transition-all" />
+                    value={lateFeeInput} onChange={e => handleLateFeeChange(e.target.value)}
+                    disabled={lateFeeWaived}
+                    className={`w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent transition-all ${
+                      lateFeeWaived ? 'bg-slate-50 text-slate-400 line-through' : 'text-slate-700'
+                    }`} />
+                  <label className="mt-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-slate-500 cursor-pointer select-none">
+                    <input type="checkbox" checked={lateFeeWaived}
+                      onChange={e => handleWaiveChange(e.target.checked)}
+                      className="accent-indigo-600" />
+                    Waive late fee
+                  </label>
                 </div>
               </div>
               <div>
