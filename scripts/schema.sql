@@ -184,3 +184,4 @@ CREATE INDEX IF NOT EXISTS email_reminders_loan_idx ON email_reminders (loan_id,
 -- ALTER TABLE suggested_payments RENAME COLUMN plaid_transaction_id TO bank_transaction_id;
 -- ALTER TABLE payments ADD COLUMN IF NOT EXISTS interest_month DATE;
 -- Phase 2 (roles, approvals, audit): run scripts/migrations/2026-11-30-phase2-roles-approvals-audit.sql
+-- Form 1098 (borrower type, e-delivery consent, app_settings, tax_forms): run scripts/migrations/2026-12-01-tax-forms-1098.sql

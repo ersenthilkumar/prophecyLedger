@@ -82,3 +82,38 @@ export async function sendPasswordResetEmail(to: string, resetUrl: string) {
     throw new Error(`Failed to send password reset email: ${error.message}`);
   }
 }
+
+/** Notice that a Form 1098 is ready. Contains no tax figures or TIN: the borrower verifies, then downloads. */
+export async function sendTaxDocumentEmail(msg: {
+  to: string; borrowerName: string; lenderName: string; taxYear: number; link: string; corrected: boolean; hasConsent: boolean; verifyWith: 'ssn' | 'zip';
+}): Promise<string | null> {
+  const verify = msg.verifyWith === 'ssn' ? 'the last 4 digits of your Social Security number' : 'the ZIP code of the mortgaged property';
+  const what = `${msg.corrected ? 'corrected ' : ''}${msg.taxYear} Form 1098 (Mortgage Interest Statement)`;
+  const consentLine = msg.hasConsent
+    ? 'You agreed to receive tax statements electronically, so this is your official copy.'
+    : "To view it online you'll be asked to agree to electronic delivery. If you'd rather have a paper copy, reply to this email and we'll mail one at no cost.";
+  return sendEmail({
+    to: msg.to,
+    subject: `Your ${what} from ${msg.lenderName}`,
+    html: `
+      <div style="font-family:sans-serif;max-width:520px;margin:0 auto;padding:32px 24px;background:#f8fafc;border-radius:12px;">
+        <h1 style="margin:0 0 16px;font-size:18px;color:#0f172a;">${escapeHtml(msg.lenderName)}</h1>
+        <p style="font-size:14px;color:#334155;margin:0 0 12px;">Hi ${escapeHtml(msg.borrowerName)},</p>
+        <p style="font-size:14px;color:#475569;margin:0 0 12px;line-height:1.6;">
+          Your ${escapeHtml(what)} is ready. It shows the mortgage interest we received from you in ${msg.taxYear}, which you may need for your tax return.
+        </p>
+        <p style="font-size:14px;color:#475569;margin:0 0 20px;line-height:1.6;">${escapeHtml(consentLine)}</p>
+        <a href="${msg.link}" style="display:block;text-align:center;background:#1D4ED8;color:#fff;font-weight:700;font-size:14px;text-decoration:none;padding:13px 24px;border-radius:10px;">
+          View your Form 1098
+        </a>
+        <p style="font-size:12px;color:#64748b;margin:16px 0 0;line-height:1.6;">
+          For your security you'll be asked for ${verify}. The link stays available until October 31, ${msg.taxYear + 1}.
+        </p>
+        <p style="font-size:11px;color:#94a3b8;margin:12px 0 0;word-break:break-all;">${msg.link}</p>
+      </div>`,
+    text:
+      `Hi ${msg.borrowerName},\n\nYour ${what} from ${msg.lenderName} is ready.\n${consentLine}\n\n` +
+      `View it here (you'll be asked for ${verify}):\n${msg.link}\n\n` +
+      `The link stays available until October 31, ${msg.taxYear + 1}.\n`,
+  });
+}

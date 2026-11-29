@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { connection } from 'next/server';
 import { getCurrentUser, modeFor } from '@/lib/authz';
 import { getInterestSummary, getPaymentYears, parseYear, type InterestSummary } from '@/lib/reports';
@@ -149,6 +150,9 @@ export default async function ReportsPage({
             Amounts are what was recorded on each payment, counted in the year it was received. Interest for December that was
             paid in January counts in the following year. Use this to prepare Form 1098 or your own tax filings, and confirm
             which borrowers need a form with your accountant. SSNs are never shown or exported.
+            {user && modeFor(user.role, 'tax.manage') !== 'deny' && (
+              <> To prepare, review and send the forms themselves, go to <Link href={`/tax-forms?year=${year}`} className="font-semibold text-[#1D4ED8]">Form 1098</Link>.</>
+            )}
           </p>
         </>
       )}

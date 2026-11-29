@@ -15,6 +15,7 @@ const ACTION_FILTERS: { value: string; label: string }[] = [
   { value: 'rent', label: 'Rent' },
   { value: 'reminders', label: 'Reminders' },
   { value: 'report', label: 'Report exports' },
+  { value: 'tax', label: 'Tax forms' },
 ];
 
 const PILL: Record<string, string> = {
@@ -27,6 +28,7 @@ const PILL: Record<string, string> = {
   rent: 'bg-orange-100 text-orange-800',
   reminders: 'bg-amber-100 text-amber-800',
   report: 'bg-sky-100 text-sky-800',
+  tax: 'bg-indigo-100 text-indigo-800',
 };
 
 function humanize(action: string) {
