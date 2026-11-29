@@ -5,7 +5,7 @@ import { revalidatePath } from 'next/cache';
 import { sql } from '@/lib/db';
 import { parseChaseTsv } from '@/lib/parsers/chase-tsv';
 import { matchDeposit, type ActiveLoan } from '@/lib/matching';
-import { interestOwed, type LoanTerms, type PaymentLike } from '@/lib/interest';
+import { interestOwed, monthKey, type LoanTerms, type PaymentLike } from '@/lib/interest';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -173,7 +173,8 @@ async function loadPayments(loanIds: number[]): Promise<Map<number, PaymentLike[
       loan_id,
       TO_CHAR(payment_date, 'YYYY-MM-DD')   AS payment_date,
       COALESCE(principal_amount, 0)::float AS principal_amount,
-      COALESCE(interest_amount, 0)::float  AS interest_amount
+      COALESCE(interest_amount, 0)::float  AS interest_amount,
+      TO_CHAR(interest_month, 'YYYY-MM')   AS interest_month
     FROM payments
     WHERE loan_id = ANY(${loanIds}::int[])
   `;
@@ -213,14 +214,20 @@ export async function confirmSuggestion(id: number): Promise<{ ok: boolean; erro
   const interest = owed
     ? Math.min(amount, owed.totalDue > 0 ? owed.totalDue : owed.accruing?.due ?? 0)
     : amount;
+  // Tag the month when the deposit covers exactly one month; multi-month catch-ups stay untagged
+  // and are applied oldest-first.
+  const covered = owed?.periods.length === 1 ? owed.periods[0]
+    : owed && owed.periods.length === 0 ? owed.accruing : null;
+  const interestMonth = covered ? `${monthKey(covered.periodStart)}-01` : null;
 
   const paymentRows = await sql`
-    INSERT INTO payments (loan_id, payment_date, amount_paid, interest_amount, notes)
+    INSERT INTO payments (loan_id, payment_date, amount_paid, interest_amount, interest_month, notes)
     VALUES (
       ${s.loan_id as number},
       ${s.transaction_date as string},
       ${s.amount as number},
       ${interest as number},
+      ${interestMonth},
       ${'Auto-imported from bank statement · ' + (s.memo as string ?? '')}
     )
     RETURNING id

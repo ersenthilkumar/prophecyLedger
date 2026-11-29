@@ -63,13 +63,31 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
-export type PaymentLike = { payment_date: string; principal_amount: number; interest_amount: number };
+export type PaymentLike = {
+  payment_date: string;
+  principal_amount: number;
+  interest_amount: number;
+  /** 'YYYY-MM' the interest was paid for; null/undefined for older untagged payments. */
+  interest_month?: string | null;
+};
+
+/** 'YYYY-MM' key for a date. */
+export function monthKey(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+export function monthLabel(month: string): string {
+  const [y, m] = month.split('-').map(Number);
+  return new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+}
 export type LoanTerms   = { loan_amount: number; interest_rate: number; origination_date?: string | null };
 export type PeriodInterest = AccrualPeriod & { balance: number; accrued: number; due: number };
 
 export type InterestOwed = {
   /** Completed accrual months (through the month before the payment) that still have interest unpaid. */
   periods: PeriodInterest[];
+  /** Every completed accrual month, paid or not, with `due` after recorded interest is applied. */
+  months: PeriodInterest[];
   totalDue: number;
   /** Interest accruing in the payment's own month, up to the payment date — not due until next month. */
   accruing: PeriodInterest | null;
@@ -84,8 +102,9 @@ function balanceBefore(loan: LoanTerms, payments: PaymentLike[], dateExclusive: 
 
 /**
  * All interest owed as of `paymentDate`. Accrues every month from origination (or the month before the
- * first payment, if origination is unknown) and applies interest already recorded oldest-month-first,
- * so missed months carry forward. Small residuals (≤ max($1, 3%)) — e.g. from older payments recorded
+ * first payment, if origination is unknown). Interest tagged with an `interest_month` is applied to that
+ * month; untagged interest (and any excess) is applied oldest-month-first, so missed months carry
+ * forward. Small residuals (≤ max($1, 3%)) — e.g. from older payments recorded
  * at rate/12 — are not treated as arrears.
  */
 export function interestOwed(
@@ -135,11 +154,26 @@ export function interestOwed(
     };
   }
 
-  // Apply recorded interest oldest-first
-  let pool = payments
-    .filter(p => p.payment_date <= paymentDate)
-    .reduce((s, p) => s + p.interest_amount, 0);
-  for (const p of accruing ? [...all, accruing] : all) {
+  // Interest tagged to a month pays that month first; untagged interest and any excess go to a pool
+  const tagged = new Map<string, number>();
+  let pool = 0;
+  for (const p of payments) {
+    if (p.payment_date > paymentDate) continue;
+    if (p.interest_month) tagged.set(p.interest_month, (tagged.get(p.interest_month) ?? 0) + p.interest_amount);
+    else pool += p.interest_amount;
+  }
+  const targets = accruing ? [...all, accruing] : all;
+  for (const p of targets) {
+    const key = monthKey(p.periodStart);
+    const available = tagged.get(key) ?? 0;
+    const applied = Math.min(available, p.due);
+    p.due = round2(p.due - applied);
+    tagged.set(key, available - applied);
+  }
+  for (const left of tagged.values()) pool += left;
+
+  // Then apply the pool oldest-first
+  for (const p of targets) {
     const applied = Math.min(pool, p.due);
     p.due = round2(p.due - applied);
     pool -= applied;
@@ -148,7 +182,64 @@ export function interestOwed(
   const periods = all.filter(p => p.due > Math.max(1, p.accrued * 0.03));
   return {
     periods,
+    months: all,
     totalDue: round2(periods.reduce((s, p) => s + p.due, 0)),
     accruing,
+  };
+}
+
+export type MonthInterest = PeriodInterest & {
+  month: string;
+  /** Interest already recorded against this month. */
+  paid: number;
+  /** True when the month is the payment's own month, so it accrues only up to the payment date. */
+  partial: boolean;
+};
+
+/**
+ * Accrued interest for one chosen month ('YYYY-MM') as of `paymentDate`:
+ * a past month accrues in full; the payment's own month accrues up to the payment date;
+ * a future month is projected in full on the current balance.
+ */
+export function interestForMonth(
+  month: string,
+  paymentDate: string,
+  loan: LoanTerms,
+  payments: PaymentLike[],
+): MonthInterest | null {
+  const pay = parseYMD(paymentDate);
+  const [y, m] = month.split('-').map(Number);
+  if (!pay || !y || !m) return null;
+  const payMonth = monthKey(pay);
+  const empty = (p: Partial<MonthInterest>): MonthInterest => ({
+    month, periodStart: new Date(y, m - 1, 1), periodEnd: new Date(y, m, 0), days: 0, notStarted: true,
+    balance: 0, accrued: 0, due: 0, paid: 0, partial: false, ...p,
+  });
+
+  if (month <= payMonth) {
+    const owed = interestOwed(paymentDate, loan, payments);
+    if (!owed) return null;
+    const period = month === payMonth
+      ? owed.accruing
+      : owed.months.find(p => monthKey(p.periodStart) === month);
+    if (!period) return empty({ partial: month === payMonth });
+    return { ...period, month, paid: round2(period.accrued - period.due), partial: month === payMonth };
+  }
+
+  // Future month: project a full month on the balance as of the payment date
+  const orig = parseYMD(loan.origination_date);
+  const monthStart = new Date(y, m - 1, 1);
+  const periodEnd = new Date(y, m, 0);
+  if (orig && orig > periodEnd) return empty({});
+  const periodStart = orig && orig > monthStart ? orig : monthStart;
+  const days = Math.round((periodEnd.getTime() - periodStart.getTime()) / 86_400_000) + 1;
+  const balance = balanceBefore(loan, payments, paymentDate);
+  const accrued = accruedInterest(balance, loan.interest_rate, days);
+  const paid = round2(payments
+    .filter(p => p.interest_month === month)
+    .reduce((s, p) => s + p.interest_amount, 0));
+  return {
+    month, periodStart, periodEnd, days, notStarted: false, balance, accrued,
+    paid, due: Math.max(0, round2(accrued - paid)), partial: false,
   };
 }

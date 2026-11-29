@@ -296,7 +296,8 @@ export async function getMissingInterestMonths(): Promise<MissingInterestMonth[]
   // Interest accrual model: interest for month M is collected in month M+1.
   // So for month M to be flagged as missing, month M+1 must have fully passed
   // (i.e., we only scan months up to 2 months ago).
-  // We look for a payment with interest_amount > 0 dated in month M+1.
+  // Month M counts as paid if a payment is tagged interest_month = M, or (for older untagged
+  // payments) an untagged payment with interest_amount > 0 is dated in month M+1.
   const rows = await sql`
     WITH loan_months AS (
       SELECT
@@ -317,10 +318,14 @@ export async function getMissingInterestMonths(): Promise<MissingInterestMonth[]
     paid_interest AS (
       SELECT
         loan_id,
-        DATE_TRUNC('month', payment_date)::date AS month_start
+        -- the accrual month this payment covers
+        COALESCE(
+          DATE_TRUNC('month', interest_month),
+          DATE_TRUNC('month', payment_date) - INTERVAL '1 month'
+        )::date AS month_start
       FROM payments
       WHERE interest_amount > 0
-      GROUP BY loan_id, DATE_TRUNC('month', payment_date)::date
+      GROUP BY 1, 2
     )
     SELECT
       lm.loan_id,
@@ -331,8 +336,7 @@ export async function getMissingInterestMonths(): Promise<MissingInterestMonth[]
     FROM loan_months lm
     LEFT JOIN paid_interest pi
       ON lm.loan_id = pi.loan_id
-      -- accrual: payment for month M arrives in month M+1
-      AND pi.month_start = (lm.month_start + INTERVAL '1 month')::date
+      AND pi.month_start = lm.month_start
     WHERE pi.loan_id IS NULL
     ORDER BY lm.last_name, lm.first_name, lm.month_start
   `;
@@ -388,9 +392,17 @@ export type Payment = {
   interest_amount: number;
   late_fee: number;
   balance_after: number;
+  /** 'YYYY-MM' the interest was paid for; null for older payments recorded before this field existed. */
+  interest_month: string | null;
   notes: string;
   created_at: string;
 };
+
+/** Form value 'YYYY-MM' → first-of-month date for the interest_month column. */
+function interestMonthParam(formData: FormData): string | null {
+  const v = ((formData.get('interest_month') as string) ?? '').trim();
+  return /^\d{4}-\d{2}$/.test(v) ? `${v}-01` : null;
+}
 
 export async function getLoanById(id: number): Promise<LoanRecord | null> {
   const rows = await sql`
@@ -433,6 +445,7 @@ export async function getPayments(loanId: number): Promise<Payment[]> {
       principal_amount::float AS principal_amount,
       interest_amount::float  AS interest_amount,
       late_fee::float         AS late_fee,
+      TO_CHAR(interest_month, 'YYYY-MM') AS interest_month,
       notes,
       created_at::text        AS created_at
     FROM payments
@@ -456,10 +469,11 @@ export async function addPayment(formData: FormData): Promise<{ ok: boolean; err
     const interestAmount  = parseFloat(formData.get('interest_amount') as string) || 0;
     const lateFee         = parseFloat(formData.get('late_fee') as string) || 0;
     const notes           = ((formData.get('notes') as string) ?? '').trim();
+    const interestMonth   = interestMonthParam(formData);
 
     await sql`
-      INSERT INTO payments (loan_id, payment_date, amount_paid, principal_amount, interest_amount, late_fee, notes)
-      VALUES (${loanId}, ${paymentDate}, ${amountPaid}, ${principalAmount}, ${interestAmount}, ${lateFee}, ${notes || null})
+      INSERT INTO payments (loan_id, payment_date, amount_paid, principal_amount, interest_amount, late_fee, interest_month, notes)
+      VALUES (${loanId}, ${paymentDate}, ${amountPaid}, ${principalAmount}, ${interestAmount}, ${lateFee}, ${interestMonth}, ${notes || null})
     `;
 
     revalidatePath(`/loans/${loanId}`);
@@ -478,6 +492,7 @@ export async function updatePayment(paymentId: number, formData: FormData): Prom
     const interestAmount  = parseFloat(formData.get('interest_amount') as string) || 0;
     const lateFee         = parseFloat(formData.get('late_fee') as string) || 0;
     const notes           = ((formData.get('notes') as string) ?? '').trim();
+    const interestMonth   = interestMonthParam(formData);
 
     await sql`
       UPDATE payments SET
@@ -486,6 +501,7 @@ export async function updatePayment(paymentId: number, formData: FormData): Prom
         principal_amount = ${principalAmount},
         interest_amount  = ${interestAmount},
         late_fee         = ${lateFee},
+        interest_month   = ${interestMonth},
         notes            = ${notes || null}
       WHERE id = ${paymentId}
     `;

@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS payments (
   principal_amount NUMERIC(14,2) DEFAULT 0,
   interest_amount  NUMERIC(14,2) DEFAULT 0,
   late_fee         NUMERIC(14,2) DEFAULT 0,
+  interest_month   DATE,  -- first day of the month the interest covers
   notes            TEXT,
   created_at       TIMESTAMPTZ DEFAULT NOW()
 );
@@ -144,3 +145,4 @@ CREATE TABLE IF NOT EXISTS rent_payments (
 -- Migrations for existing databases:
 -- ALTER TABLE loans ADD COLUMN IF NOT EXISTS wired_amount NUMERIC(14,2) DEFAULT 0;
 -- ALTER TABLE suggested_payments RENAME COLUMN plaid_transaction_id TO bank_transaction_id;
+-- ALTER TABLE payments ADD COLUMN IF NOT EXISTS interest_month DATE;

@@ -9,7 +9,7 @@ import {
 } from '@/app/actions';
 import { LogoMark } from '@/app/components/Logo';
 import type { LoanRecord, Payment } from '@/app/actions';
-import { interestOwed, todayYMD, type AccrualPeriod, type InterestOwed } from '@/lib/interest';
+import { interestOwed, interestForMonth, monthKey, monthLabel, todayYMD } from '@/lib/interest';
 
 const STATUSES = ['application', 'in_review', 'approved', 'active', 'paid_off', 'defaulted'] as const;
 const LOAN_TYPES = ['Hard Money', 'Bridge', 'Conventional', 'FHA', 'VA', 'DSCR', 'Interest Only', 'Other'];
@@ -43,20 +43,21 @@ function calcMonthlyPayment(principal: number, annualRate: number, termMonths: n
   return principal * (r * Math.pow(1 + r, termMonths)) / (Math.pow(1 + r, termMonths) - 1);
 }
 
-function interestTarget(owed: InterestOwed | null, includeAccruing: boolean): number {
-  if (!owed) return 0;
-  return Math.round((owed.totalDue + (includeAccruing ? owed.accruing?.due ?? 0 : 0)) * 100) / 100;
+/** Default "interest for" month: the oldest unpaid month, else the month before the payment date. */
+function defaultInterestMonth(paymentDate: string, loan: LoanRecord, payments: Payment[]): string {
+  const owed = interestOwed(paymentDate, loan, payments);
+  if (owed?.periods.length) return monthKey(owed.periods[0].periodStart);
+  const [y, m] = paymentDate.split('-').map(Number);
+  return y && m ? monthKey(new Date(y, m - 2, 1)) : '';
 }
 
 function shortDate(d: Date) {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-function periodLabel(p: AccrualPeriod) {
-  return p.periodStart.getDate() === 1
-    && p.periodEnd.getDate() === new Date(p.periodEnd.getFullYear(), p.periodEnd.getMonth() + 1, 0).getDate()
-    ? p.periodStart.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
-    : `${shortDate(p.periodStart)} – ${shortDate(p.periodEnd)}`;
+function shortMonth(month: string) {
+  const [y, m] = month.split('-').map(Number);
+  return new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
 }
 
 export default function LedgerView({ loan, payments: initialPayments }: { loan: LoanRecord; payments: Payment[] }) {
@@ -98,27 +99,36 @@ export default function LedgerView({ loan, payments: initialPayments }: { loan: 
   const today = todayYMD();
   const [payDate, setPayDate]          = useState(today);
 
-  const [includeAccruing, setIncludeAccruing] = useState(false);
+  const [interestMonth, setInterestMonth] = useState('');
+  const [monthTouched, setMonthTouched]   = useState(false);
 
-  const owed = interestOwed(payDate, loan, payments);
-  const interestDue = interestTarget(owed, includeAccruing);
+  const owed        = interestOwed(payDate, loan, payments);
+  const monthInfo   = interestMonth ? interestForMonth(interestMonth, payDate, loan, payments) : null;
+  const interestDue = monthInfo?.due ?? 0;
   // Interest-only loans pay exactly the accrued interest, which varies with days in the month
-  const suggestedAmount = isInterestOnly && owed ? interestDue : suggestedMonthly;
+  const suggestedAmount = isInterestOnly && monthInfo ? interestDue : suggestedMonthly;
+
+  function dueFor(month: string, date: string) {
+    return month ? interestForMonth(month, date, loan, payments)?.due ?? 0 : 0;
+  }
 
   function openAddPayment() {
-    // Reset the form and pre-fill interest with everything owed as of today
+    // Reset the form; default to the oldest unpaid month and pre-fill its accrued interest
+    const month = defaultInterestMonth(today, loan, payments);
     setPayDate(today);
-    setIncludeAccruing(false);
+    setInterestMonth(month);
+    setMonthTouched(false);
     setAmtInput('');
     setPrincipal('');
-    setInterest(interestTarget(interestOwed(today, loan, payments), false).toFixed(2));
+    setInterest(dueFor(month, today).toFixed(2));
     setFormError('');
     setShowAdd(true);
   }
 
-  function handleIncludeAccruing(checked: boolean) {
-    setIncludeAccruing(checked);
-    splitAmount(amtInput, interestTarget(owed, checked));
+  function handleMonthChange(month: string) {
+    setInterestMonth(month);
+    setMonthTouched(true);
+    splitAmount(amtInput, dueFor(month, payDate));
   }
 
   function splitAmount(val: string, interestDue: number) {
@@ -135,7 +145,10 @@ export default function LedgerView({ loan, payments: initialPayments }: { loan: 
 
   function handleDateChange(val: string) {
     setPayDate(val);
-    splitAmount(amtInput, interestTarget(interestOwed(val, loan, payments), includeAccruing));
+    // Follow the payment date unless the user picked a month themselves
+    const month = monthTouched ? interestMonth : defaultInterestMonth(val, loan, payments);
+    setInterestMonth(month);
+    splitAmount(amtInput, dueFor(month, val));
   }
 
   function handleSubmit(e: React.FormEvent) {
@@ -395,7 +408,7 @@ export default function LedgerView({ loan, payments: initialPayments }: { loan: 
                           <p className="text-lg font-black text-slate-900">{currency(p.amount_paid)}</p>
                           <div className="flex flex-wrap gap-x-4 gap-y-1 mt-1.5 text-xs">
                             <span className="text-slate-500">Principal <span className="font-bold text-emerald-700">{currency(p.principal_amount)}</span></span>
-                            <span className="text-slate-500">Interest <span className="font-bold text-amber-700">{currency(p.interest_amount)}</span></span>
+                            <span className="text-slate-500">Interest <span className="font-bold text-amber-700">{currency(p.interest_amount)}</span>{p.interest_month && <span className="text-slate-400"> for {shortMonth(p.interest_month)}</span>}</span>
                             {p.late_fee > 0 && <span className="text-slate-500">Late fee <span className="font-bold text-red-500">{currency(p.late_fee)}</span></span>}
                           </div>
                           <p className="text-xs font-semibold text-indigo-700 mt-1">Balance: {currency(p.balance_after)}</p>
@@ -438,7 +451,7 @@ export default function LedgerView({ loan, payments: initialPayments }: { loan: 
             <table className="w-full text-sm">
               <thead>
                 <tr className="bg-slate-50/80 border-b border-slate-100">
-                  {['#', 'Date', 'Amount Paid', 'Principal', 'Interest', 'Late Fee', 'Balance After', 'Notes', ''].map(h => (
+                  {['#', 'Date', 'Amount Paid', 'Principal', 'Interest', 'Interest For', 'Late Fee', 'Balance After', 'Notes', ''].map(h => (
                     <th key={h} className="text-left text-[10.5px] font-bold text-slate-400 uppercase tracking-[0.08em] px-5 py-3.5 whitespace-nowrap">{h}</th>
                   ))}
                 </tr>
@@ -446,7 +459,7 @@ export default function LedgerView({ loan, payments: initialPayments }: { loan: 
               <tbody>
                 {payments.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="py-20 text-center">
+                    <td colSpan={10} className="py-20 text-center">
                       <div className="flex flex-col items-center gap-3 text-slate-400">
                         <svg className="w-10 h-10 text-slate-200" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1}
@@ -458,7 +471,7 @@ export default function LedgerView({ loan, payments: initialPayments }: { loan: 
                   </tr>
                 ) : filteredPayments.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="py-16 text-center">
+                    <td colSpan={10} className="py-16 text-center">
                       <p className="text-sm text-slate-400">No payments in {yearFilter}.</p>
                     </td>
                   </tr>
@@ -469,6 +482,7 @@ export default function LedgerView({ loan, payments: initialPayments }: { loan: 
                     <td className="px-5 py-4 font-bold text-slate-900 whitespace-nowrap">{currency(p.amount_paid)}</td>
                     <td className="px-5 py-4 text-emerald-700 font-semibold whitespace-nowrap">{currency(p.principal_amount)}</td>
                     <td className="px-5 py-4 text-amber-700 font-semibold whitespace-nowrap">{currency(p.interest_amount)}</td>
+                    <td className="px-5 py-4 text-slate-600 text-xs font-semibold whitespace-nowrap">{p.interest_month ? shortMonth(p.interest_month) : <span className="text-slate-300">—</span>}</td>
                     <td className="px-5 py-4 text-red-500 font-semibold whitespace-nowrap">{p.late_fee > 0 ? currency(p.late_fee) : <span className="text-slate-300">—</span>}</td>
                     <td className="px-5 py-4 font-bold text-indigo-700 whitespace-nowrap">{currency(p.balance_after)}</td>
                     <td className="px-5 py-4 text-slate-400 max-w-[160px] truncate text-xs">{p.notes || <span className="text-slate-200">—</span>}</td>
@@ -501,6 +515,7 @@ export default function LedgerView({ loan, payments: initialPayments }: { loan: 
                     <td className="px-5 py-3 font-black text-slate-900 text-sm">{currency(filteredPaid)}</td>
                     <td className="px-5 py-3 font-black text-emerald-700 text-sm">{currency(filteredPrincipal)}</td>
                     <td className="px-5 py-3 font-black text-amber-700 text-sm">{currency(filteredInterest)}</td>
+                    <td />
                     <td className="px-5 py-3 font-black text-red-500 text-sm">{filteredLateFees > 0 ? currency(filteredLateFees) : <span className="text-slate-300">—</span>}</td>
                     <td colSpan={3} />
                   </tr>
@@ -681,6 +696,11 @@ export default function LedgerView({ loan, payments: initialPayments }: { loan: 
                     className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent transition-all" />
                 </div>
               </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-500 mb-1.5">Interest For (month)</label>
+                <input type="month" name="interest_month" defaultValue={editingPayment.interest_month ?? ''}
+                  className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent transition-all" />
+              </div>
               <div className="grid grid-cols-3 gap-3 sm:gap-4">
                 <div>
                   <label className="block text-xs font-bold text-slate-500 mb-1.5">Principal ($)</label>
@@ -755,44 +775,68 @@ export default function LedgerView({ loan, payments: initialPayments }: { loan: 
                   {isInterestOnly && <span className="ml-1 text-indigo-400">(principal not reduced)</span>}
                 </p>
               </div>
-              {owed && (
-                <div className="rounded-xl border border-amber-200 bg-amber-50/60 overflow-hidden">
-                  <div className="flex items-center justify-between px-3.5 py-2 border-b border-amber-100">
-                    <p className="text-[10.5px] font-bold text-amber-800 uppercase tracking-[0.08em]">Accrued Interest</p>
-                    <p className="text-[11px] font-semibold text-amber-700">
-                      actual/365 · {loan.interest_rate}% ÷ 365 per day
-                    </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1.5">Interest For (month)</label>
+                  <input type="month" name="interest_month"
+                    value={interestMonth} onChange={e => handleMonthChange(e.target.value)}
+                    className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent transition-all" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1.5">Accrued Interest ($)</label>
+                  <div className="w-full border border-amber-200 bg-amber-50/60 rounded-xl px-3.5 py-2.5 text-sm font-bold text-amber-900">
+                    {monthInfo ? currency(monthInfo.accrued) : '—'}
                   </div>
-                  <div className="px-3.5 py-2.5 space-y-1 text-xs">
-                    {owed.periods.length === 0 && (
-                      <p className="text-amber-800/70">No unpaid interest for completed months.</p>
-                    )}
-                    {owed.periods.map(p => (
+                </div>
+              </div>
+              {monthInfo && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50/60 px-3.5 py-2.5 space-y-1 text-xs">
+                  {monthInfo.notStarted ? (
+                    <p className="text-amber-800/70">Loan had not originated in {monthLabel(interestMonth)} — no interest accrued.</p>
+                  ) : (
+                    <>
                       <AccrualRow
-                        key={p.periodStart.toISOString()}
-                        label={`${periodLabel(p)} · ${p.days} days on ${currency(p.balance)}`}
-                        value={p.due < p.accrued ? `${currency(p.due)} of ${currency(p.accrued)}` : currency(p.due)}
+                        label={monthInfo.partial
+                          ? `${shortDate(monthInfo.periodStart)} – ${shortDate(monthInfo.periodEnd)} (through payment date)`
+                          : monthInfo.periodStart.getDate() === 1
+                            ? monthLabel(interestMonth)
+                            : `${shortDate(monthInfo.periodStart)} – ${shortDate(monthInfo.periodEnd)}`}
+                        value={`${monthInfo.days} days`}
                       />
-                    ))}
-                    {owed.periods.length > 1 && (
-                      <AccrualRow label={`Past due · ${owed.periods.length} months`} value={currency(owed.totalDue)} strong />
-                    )}
-                    {owed.accruing && owed.accruing.due > 0 && (
-                      <label className="flex items-center justify-between gap-3 pt-1 cursor-pointer">
-                        <span className="flex items-center gap-2 text-amber-800/70">
-                          <input type="checkbox" checked={includeAccruing}
-                            onChange={e => handleIncludeAccruing(e.target.checked)}
-                            className="accent-amber-600" />
-                          Also collect {periodLabel(owed.accruing)} so far · {owed.accruing.days} days (normally due next month)
-                        </span>
-                        <span className="font-semibold text-amber-900/80">{currency(owed.accruing.due)}</span>
-                      </label>
-                    )}
-                    <div className="flex items-center justify-between pt-1.5 mt-1 border-t border-amber-200">
-                      <span className="font-bold text-amber-900">Interest due</span>
-                      <span className="font-black text-amber-900">{currency(interestDue)}</span>
+                      <AccrualRow label="Principal balance" value={currency(monthInfo.balance)} />
+                      <AccrualRow label={`Daily interest (${loan.interest_rate}% ÷ 365)`} value={currency(monthInfo.balance * loan.interest_rate / 100 / 365)} />
+                      <AccrualRow label="Accrued interest" value={currency(monthInfo.accrued)} strong />
+                      {monthInfo.paid > 0 && (
+                        <AccrualRow label={`Already recorded for ${shortMonth(interestMonth)}`} value={`− ${currency(monthInfo.paid)}`} />
+                      )}
+                      <div className="flex items-center justify-between pt-1.5 mt-1 border-t border-amber-200">
+                        <span className="font-bold text-amber-900">Interest due for {shortMonth(interestMonth)}</span>
+                        <span className="font-black text-amber-900">{currency(interestDue)}</span>
+                      </div>
+                    </>
+                  )}
+                  {owed && owed.periods.length > 0 && (
+                    <div className="pt-2 mt-1 border-t border-amber-200">
+                      <p className="text-amber-800/70 mb-1.5">
+                        Unpaid months · {currency(owed.totalDue)} total past due
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {owed.periods.map(p => {
+                          const key = monthKey(p.periodStart);
+                          return (
+                            <button key={key} type="button" onClick={() => handleMonthChange(key)}
+                              className={`px-2 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                                key === interestMonth
+                                  ? 'bg-amber-600 text-white border-amber-600'
+                                  : 'bg-white text-amber-800 border-amber-200 hover:border-amber-400'
+                              }`}>
+                              {shortMonth(key)} · {currency(p.due)}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
               )}
               <div className="grid grid-cols-3 gap-3 sm:gap-4">
