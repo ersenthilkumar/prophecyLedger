@@ -131,7 +131,7 @@ function SuggestionRow({ s, loans }: { s: SuggestedPayment; loans: LoanRecord[] 
             <Link href={`/loans/${s.loan_id}`} className="text-xs font-bold text-indigo-600 hover:underline">{s.loan_number}</Link>
             <span className="text-xs text-slate-500">{s.borrower_name}</span>
             {s.expected_interest != null && (
-              <span className="text-xs text-slate-400">· expected {currency(s.expected_interest)}</span>
+              <span className="text-xs text-slate-400">· expected {currency(s.expected_interest)}{s.expected_months > 1 ? ` (${s.expected_months} months)` : ''}</span>
             )}
           </div>
         ) : (
@@ -171,6 +171,7 @@ function SuggestionRow({ s, loans }: { s: SuggestedPayment; loans: LoanRecord[] 
         </td>
         <td className="px-4 py-3.5 text-xs text-slate-500">
           {s.expected_interest != null ? currency(s.expected_interest) : '—'}
+          {s.expected_months > 1 && <span className="block text-[10.5px] text-amber-600 font-semibold">{s.expected_months} months past due</span>}
         </td>
         <td className="px-4 py-3.5">
           <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold ${cfg.bg} ${cfg.text}`}>
