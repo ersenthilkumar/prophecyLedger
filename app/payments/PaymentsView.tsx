@@ -14,6 +14,11 @@ function monthLabel(yyyyMM: string) {
   return new Date(Number(y), Number(m) - 1, 1).toLocaleString('en-US', { month: 'long', year: 'numeric' });
 }
 
+function shortMonth(yyyyMM: string) {
+  const [y, m] = yyyyMM.split('-');
+  return new Date(Number(y), Number(m) - 1, 1).toLocaleString('en-US', { month: 'short', year: 'numeric' });
+}
+
 function accrualChipLabel(yyyyMM: string) {
   const [y, m] = yyyyMM.split('-');
   const accrualDate = new Date(Number(y), Number(m) - 1, 1);
@@ -205,7 +210,7 @@ export default function PaymentsView({ payments, warnings }: { payments: AllPaym
                         <p className="text-base font-black text-slate-900 mt-0.5">{currency(p.amount_paid)}</p>
                         <div className="flex flex-wrap gap-x-4 gap-y-1 mt-1.5 text-xs">
                           <span className="text-slate-500">Principal <span className="font-bold text-emerald-700">{currency(p.principal_amount)}</span></span>
-                          <span className="text-slate-500">Interest <span className="font-bold text-amber-700">{currency(p.interest_amount)}</span></span>
+                          <span className="text-slate-500">Interest <span className="font-bold text-amber-700">{currency(p.interest_amount)}</span>{p.interest_month && <span className="text-slate-400"> for {shortMonth(p.interest_month)}</span>}</span>
                           {p.late_fee > 0 && <span className="text-slate-500">Late fee <span className="font-bold text-red-500">{currency(p.late_fee)}</span></span>}
                         </div>
                         {p.notes && <p className="text-xs text-slate-400 mt-1">{p.notes}</p>}
@@ -220,7 +225,7 @@ export default function PaymentsView({ payments, warnings }: { payments: AllPaym
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-slate-50">
-                      {['Date', 'Borrower', 'Loan #', 'Amount Paid', 'Principal', 'Interest', 'Late Fee', 'Notes'].map(h => (
+                      {['Date', 'Borrower', 'Loan #', 'Amount Paid', 'Principal', 'Interest', 'Interest For', 'Late Fee', 'Notes'].map(h => (
                         <th key={h} className="text-left text-[10.5px] font-bold text-slate-400 uppercase tracking-[0.08em] px-5 py-3 whitespace-nowrap">{h}</th>
                       ))}
                     </tr>
@@ -238,6 +243,9 @@ export default function PaymentsView({ payments, warnings }: { payments: AllPaym
                         <td className="px-5 py-3.5 font-bold text-slate-900 whitespace-nowrap">{currency(p.amount_paid)}</td>
                         <td className="px-5 py-3.5 text-emerald-700 font-semibold whitespace-nowrap">{currency(p.principal_amount)}</td>
                         <td className="px-5 py-3.5 text-amber-700 font-semibold whitespace-nowrap">{currency(p.interest_amount)}</td>
+                        <td className="px-5 py-3.5 text-slate-600 text-xs font-semibold whitespace-nowrap">
+                          {p.interest_month ? shortMonth(p.interest_month) : <span className="text-slate-200">—</span>}
+                        </td>
                         <td className="px-5 py-3.5 font-semibold whitespace-nowrap">
                           {p.late_fee > 0 ? <span className="text-red-500">{currency(p.late_fee)}</span> : <span className="text-slate-200">—</span>}
                         </td>

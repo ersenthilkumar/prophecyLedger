@@ -356,6 +356,7 @@ export type AllPayment = {
   principal_amount: number;
   interest_amount: number;
   late_fee: number;
+  interest_month: string | null; // 'YYYY-MM'
   notes: string;
 };
 
@@ -372,6 +373,7 @@ export async function getAllPayments(): Promise<AllPayment[]> {
       p.principal_amount::float AS principal_amount,
       p.interest_amount::float  AS interest_amount,
       p.late_fee::float         AS late_fee,
+      TO_CHAR(p.interest_month, 'YYYY-MM') AS interest_month,
       COALESCE(p.notes, '')     AS notes
     FROM payments p
     JOIN loans    l ON p.loan_id    = l.id
