@@ -6,11 +6,11 @@ import Link from 'next/link';
 import {
   addRentUnit, updateRentUnit, deleteRentUnit,
   addRentPayment, updateRentPayment, deleteRentPayment,
-  getRentPayments,
+  getRentPayments, getLeaseHistory, extendLease,
 } from '@/app/actions/rent';
 import { signOutAction } from '@/app/actions/auth';
 import { LogoMark } from '@/app/components/Logo';
-import type { RentUnit, RentPayment, RentAlert } from '@/app/actions/rent';
+import type { RentUnit, RentPayment, RentAlert, RentLease } from '@/app/actions/rent';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -37,7 +37,28 @@ function renewalDate(leaseEnd: string | null): string | null {
   return dt.toLocaleDateString('en-CA');
 }
 
-type RenewalState = 'expired' | 'due' | 'soon' | 'ok';
+function addDaysYMD(ymd: string, days: number): string {
+  const [y, m, d] = ymd.split('-').map(Number);
+  return new Date(y, m - 1, d + days).toLocaleDateString('en-CA');
+}
+
+/** Default term for an extension: starts the day after the current lease ends, runs 12 months. */
+function defaultExtension(unit: RentUnit): { start: string; end: string } {
+  const start = unit.lease_end ? addDaysYMD(unit.lease_end, 1) : new Date().toLocaleDateString('en-CA');
+  const [y, m, d] = start.split('-').map(Number);
+  const end = new Date(y + 1, m - 1, d - 1).toLocaleDateString('en-CA');
+  return { start, end };
+}
+
+function termMonths(start: string | null, end: string | null): string {
+  if (!start || !end) return '';
+  const [sy, sm, sd] = start.split('-').map(Number);
+  const [ey, em, ed] = end.split('-').map(Number);
+  const months = (ey - sy) * 12 + (em - sm) + (ed >= sd - 1 ? 0 : -1);
+  return months > 0 ? `${months} mo` : '';
+}
+
+type RenewalState ='expired' | 'due' | 'soon' | 'ok';
 
 function renewalState(leaseEnd: string | null): RenewalState | null {
   const renewal = renewalDate(leaseEnd);
@@ -165,8 +186,13 @@ export default function RentTracker({
 }) {
   const router = useRouter();
 
-  const [units, setUnits]                       = useState(initialUnits);
-  const [selectedUnit, setSelectedUnit]         = useState<RentUnit | null>(null);
+  // Derive from props so router.refresh() after a save shows fresh data in both list and detail
+  const units = initialUnits;
+  const [selectedId, setSelectedId]             = useState<number | null>(null);
+  const selectedUnit                            = units.find(u => u.id === selectedId) ?? null;
+  const [leases, setLeases]                     = useState<RentLease[]>([]);
+  const [leaseStatus, setLeaseStatus]           = useState<'loading' | 'ok' | 'missing' | 'error'>('loading');
+  const [showExtend, setShowExtend]             = useState(false);
   const [payments, setPayments]                 = useState<RentPayment[]>([]);
   const [paymentsLoading, setPaymentsLoading]   = useState(false);
   const [showAdd, setShowAdd]                   = useState(false);
@@ -196,11 +222,33 @@ export default function RentTracker({
   const overdueCount     = alerts.length;
 
   async function openDetail(unit: RentUnit) {
-    setSelectedUnit(unit);
+    setSelectedId(unit.id);
     setPaymentsLoading(true);
-    const p = await getRentPayments(unit.id);
+    const [p] = await Promise.all([getRentPayments(unit.id), loadLeases(unit.id)]);
     setPayments(p);
     setPaymentsLoading(false);
+  }
+
+  async function loadLeases(unitId: number) {
+    setLeaseStatus('loading');
+    const res = await getLeaseHistory(unitId);
+    if (res.ok) { setLeases(res.leases); setLeaseStatus('ok'); }
+    else { setLeases([]); setLeaseStatus(res.missingTable ? 'missing' : 'error'); }
+  }
+
+  function handleExtendLease(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!selectedUnit) return;
+    const fd = new FormData(e.currentTarget);
+    setFormError('');
+    startTransition(async () => {
+      const res = await extendLease(selectedUnit.id, fd);
+      if (res.ok) {
+        setShowExtend(false);
+        await loadLeases(selectedUnit.id);
+        router.refresh();
+      } else setFormError(res.error ?? 'Failed to extend lease.');
+    });
   }
 
   function closeAdd() { setShowAdd(false); setFormError(''); addFormRef.current?.reset(); }
@@ -227,7 +275,6 @@ export default function RentTracker({
       const res = await updateRentUnit(selectedUnit.id, fd);
       if (res.ok) {
         closeEdit();
-        const updated = await fetch('/rent').then(() => null).catch(() => null);
         router.refresh();
       } else setFormError(res.error ?? 'Failed to update.');
     });
@@ -238,7 +285,7 @@ export default function RentTracker({
     if (!confirm(`Delete ${selectedUnit.address}${selectedUnit.unit_number ? ' ' + selectedUnit.unit_number : ''}? This cannot be undone.`)) return;
     startTransition(async () => {
       await deleteRentUnit(selectedUnit.id);
-      setSelectedUnit(null);
+      setSelectedId(null);
       router.refresh();
     });
   }
@@ -323,7 +370,7 @@ export default function RentTracker({
               <span className="hidden sm:inline">Cancel</span>
             </button>
           ) : view === 'detail' ? (
-            <button onClick={() => { setSelectedUnit(null); setPayments([]); }} className="flex items-center gap-1.5 text-indigo-300/60 hover:text-indigo-200 transition-colors text-sm font-medium px-3 py-2 rounded-xl hover:bg-white/5">
+            <button onClick={() => { setSelectedId(null); setPayments([]); setLeases([]); }} className="flex items-center gap-1.5 text-indigo-300/60 hover:text-indigo-200 transition-colors text-sm font-medium px-3 py-2 rounded-xl hover:bg-white/5">
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" /></svg>
               <span className="hidden sm:inline">Back to Properties</span>
             </button>
@@ -448,7 +495,13 @@ export default function RentTracker({
                     <DR label="Phone" value={selectedUnit.tenant_phone} />
                   </div>
                   <div className="bg-slate-50 rounded-xl p-4">
-                    <h3 className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-3">Lease Details</h3>
+                    <div className="flex items-center justify-between mb-3">
+                      <h3 className="text-xs font-bold text-slate-400 uppercase tracking-widest">Lease Details</h3>
+                      <button onClick={() => { setFormError(''); setShowExtend(true); }}
+                        className="text-xs font-bold text-indigo-500 hover:text-indigo-700">
+                        Extend Lease
+                      </button>
+                    </div>
                     <DR label="Start Date" value={selectedUnit.lease_start} />
                     <DR label="End Date" value={selectedUnit.lease_end} />
                     <DR label="Renewal Date" value={<RenewalBadge leaseEnd={selectedUnit.lease_end} />} />
@@ -473,6 +526,87 @@ export default function RentTracker({
                   </div>
                 )}
               </div>
+            </div>
+
+            {/* Lease history */}
+            <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
+              <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
+                <h3 className="text-base font-bold text-slate-800">Lease History</h3>
+                <button
+                  onClick={() => { setFormError(''); setShowExtend(true); }}
+                  className="flex items-center gap-1.5 bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-bold px-3 py-2 rounded-xl transition-colors"
+                >
+                  <IPlus /> Extend Lease
+                </button>
+              </div>
+              {leaseStatus === 'missing' ? (
+                <div className="p-6 text-sm text-slate-500">
+                  Lease history needs a new table. Run this in the Neon SQL Editor:
+                  <pre className="mt-3 bg-slate-900 text-emerald-300 text-xs rounded-xl p-4 overflow-x-auto whitespace-pre-wrap">{`CREATE TABLE IF NOT EXISTS rent_leases (
+  id                SERIAL PRIMARY KEY,
+  unit_id           INTEGER NOT NULL REFERENCES rent_units(id) ON DELETE CASCADE,
+  lease_start       DATE,
+  lease_end         DATE,
+  monthly_rent      NUMERIC(10,2),
+  tenant_first_name TEXT,
+  tenant_last_name  TEXT,
+  notes             TEXT,
+  created_at        TIMESTAMPTZ DEFAULT NOW()
+);`}</pre>
+                </div>
+              ) : leaseStatus === 'error' ? (
+                <div className="p-6 text-sm text-red-500">Could not load lease history.</div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b border-slate-100 bg-slate-50">
+                        <th className="text-left text-xs font-semibold text-slate-500 px-6 py-3">Term</th>
+                        <th className="text-left text-xs font-semibold text-slate-500 px-4 py-3">Length</th>
+                        <th className="text-right text-xs font-semibold text-slate-500 px-4 py-3">Monthly Rent</th>
+                        <th className="text-left text-xs font-semibold text-slate-500 px-4 py-3">Tenant</th>
+                        <th className="text-left text-xs font-semibold text-slate-500 px-4 py-3">Note</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr className="border-b border-slate-50 bg-indigo-50/30">
+                        <td className="px-6 py-3 text-slate-800 font-semibold whitespace-nowrap">
+                          {selectedUnit.lease_start ?? '—'} → {selectedUnit.lease_end ?? '—'}
+                          <span className="ml-2 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700 uppercase">Current</span>
+                        </td>
+                        <td className="px-4 py-3 text-slate-500 text-xs">{termMonths(selectedUnit.lease_start, selectedUnit.lease_end) || '—'}</td>
+                        <td className="px-4 py-3 text-right font-semibold text-slate-700">{currencyFull(selectedUnit.monthly_rent)}</td>
+                        <td className="px-4 py-3 text-slate-600">{selectedUnit.tenant_first_name ? `${selectedUnit.tenant_first_name} ${selectedUnit.tenant_last_name ?? ''}` : '—'}</td>
+                        <td className="px-4 py-3 text-slate-300">—</td>
+                      </tr>
+                      {leaseStatus === 'loading' ? (
+                        <tr><td colSpan={5} className="px-6 py-4 text-center text-slate-400 text-xs">Loading…</td></tr>
+                      ) : leases.length === 0 ? (
+                        <tr><td colSpan={5} className="px-6 py-4 text-center text-slate-400 text-xs">No previous leases. Use Extend Lease to start a new term and keep this one in history.</td></tr>
+                      ) : leases.map((l, i) => {
+                        const prev = i === 0 ? selectedUnit.monthly_rent : leases[i - 1].monthly_rent;
+                        const change = l.monthly_rent && prev ? prev - l.monthly_rent : 0;
+                        return (
+                          <tr key={l.id} className="border-b border-slate-50 hover:bg-slate-50/50">
+                            <td className="px-6 py-3 text-slate-600 whitespace-nowrap">{l.lease_start ?? '—'} → {l.lease_end ?? '—'}</td>
+                            <td className="px-4 py-3 text-slate-500 text-xs">{termMonths(l.lease_start, l.lease_end) || '—'}</td>
+                            <td className="px-4 py-3 text-right text-slate-600">
+                              {l.monthly_rent != null ? currencyFull(l.monthly_rent) : '—'}
+                              {change !== 0 && (
+                                <span className={`block text-[10px] font-semibold ${change > 0 ? 'text-emerald-600' : 'text-red-500'}`}>
+                                  {change > 0 ? '+' : '−'}{currencyFull(Math.abs(change))} next term
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-slate-500">{l.tenant_first_name ? `${l.tenant_first_name} ${l.tenant_last_name ?? ''}` : '—'}</td>
+                            <td className="px-4 py-3 text-slate-400 text-xs max-w-[220px] truncate" title={l.notes ?? ''}>{l.notes ?? '—'}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
 
             {/* Payments */}
@@ -728,6 +862,50 @@ export default function RentTracker({
           </div>
         </div>
       )}
+
+      {/* ── Extend Lease Modal ───────────────────────────────── */}
+      {showExtend && selectedUnit && (() => {
+        const def = defaultExtension(selectedUnit);
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm">
+            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md">
+              <div className="flex items-center justify-between px-6 py-5 border-b border-slate-100">
+                <div>
+                  <h3 className="text-base font-bold text-slate-800">Extend Lease</h3>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Current: {selectedUnit.lease_start ?? '—'} → {selectedUnit.lease_end ?? '—'} · {currencyFull(selectedUnit.monthly_rent)}/mo
+                  </p>
+                </div>
+                <button onClick={() => setShowExtend(false)} className="text-slate-400 hover:text-slate-600 p-1 rounded-lg">
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+                </button>
+              </div>
+              <form onSubmit={handleExtendLease} className="p-6 space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <Field label="New Lease Start" name="lease_start" type="date" defaultValue={def.start} required />
+                  <Field label="New Lease End" name="lease_end" type="date" defaultValue={def.end} required />
+                </div>
+                <Field label="Monthly Rent ($)" name="monthly_rent" type="number" defaultValue={selectedUnit.monthly_rent} required />
+                <div>
+                  <label className="block text-xs font-semibold text-slate-500 mb-1">Note</label>
+                  <input type="text" name="notes" placeholder="e.g. Renewed 12 months, +3% rent"
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm text-slate-800 placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-400" />
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  The current lease is saved to Lease History, and the property is updated with these new terms.
+                </p>
+                {formError && <p className="text-red-500 text-sm">{formError}</p>}
+                <div className="flex gap-3 pt-1">
+                  <button type="button" onClick={() => setShowExtend(false)} className="flex-1 border border-slate-200 text-slate-600 font-semibold text-sm py-3 rounded-xl hover:bg-slate-50">Cancel</button>
+                  <button type="submit" disabled={isPending} className="flex-1 bg-indigo-500 hover:bg-indigo-400 disabled:opacity-60 text-white font-bold text-sm py-3 rounded-xl">
+                    {isPending ? 'Saving…' : 'Extend Lease'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ── Add Payment Modal ────────────────────────────────── */}
       {showAddPayment && selectedUnit && (

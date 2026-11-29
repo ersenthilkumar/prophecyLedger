@@ -142,6 +142,19 @@ CREATE TABLE IF NOT EXISTS rent_payments (
   created_at    TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- Past lease terms, archived when a lease is extended (current term stays on rent_units)
+CREATE TABLE IF NOT EXISTS rent_leases (
+  id                SERIAL PRIMARY KEY,
+  unit_id           INTEGER NOT NULL REFERENCES rent_units(id) ON DELETE CASCADE,
+  lease_start       DATE,
+  lease_end         DATE,
+  monthly_rent      NUMERIC(10,2),
+  tenant_first_name TEXT,
+  tenant_last_name  TEXT,
+  notes             TEXT,  -- note entered when this term was extended
+  created_at        TIMESTAMPTZ DEFAULT NOW()
+);
+
 -- Migrations for existing databases:
 -- ALTER TABLE loans ADD COLUMN IF NOT EXISTS wired_amount NUMERIC(14,2) DEFAULT 0;
 -- ALTER TABLE suggested_payments RENAME COLUMN plaid_transaction_id TO bank_transaction_id;

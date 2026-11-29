@@ -40,6 +40,19 @@ export type RentPayment = {
   created_at: string;
 };
 
+/** A past lease term, archived when the lease was extended. The current term lives on rent_units. */
+export type RentLease = {
+  id: number;
+  unit_id: number;
+  lease_start: string | null;
+  lease_end: string | null;
+  monthly_rent: number | null;
+  tenant_first_name: string | null;
+  tenant_last_name: string | null;
+  notes: string | null;
+  created_at: string;
+};
+
 export type RentAlert = {
   id: number;
   address: string;
@@ -203,6 +216,78 @@ export async function updateRentUnit(
     return { ok: true };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : 'Failed to update unit.' };
+  }
+}
+
+// ─── Lease history ────────────────────────────────────────────────────────────
+
+export async function getLeaseHistory(
+  unitId: number,
+): Promise<{ ok: true; leases: RentLease[] } | { ok: false; error: string; missingTable: boolean }> {
+  try {
+    const rows = await sql`
+      SELECT
+        id, unit_id,
+        TO_CHAR(lease_start, 'YYYY-MM-DD') AS lease_start,
+        TO_CHAR(lease_end,   'YYYY-MM-DD') AS lease_end,
+        monthly_rent::float AS monthly_rent,
+        tenant_first_name, tenant_last_name,
+        notes,
+        created_at::text AS created_at
+      FROM rent_leases
+      WHERE unit_id = ${unitId}
+      ORDER BY lease_start DESC NULLS LAST, created_at DESC
+    `;
+    return { ok: true, leases: rows as RentLease[] };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return { ok: false, error: msg, missingTable: msg.includes('rent_leases') && msg.includes('does not exist') };
+  }
+}
+
+/**
+ * Extend/renew a lease: archive the current term (dates, rent, tenant) into rent_leases,
+ * then put the new term on the unit. Runs as one transaction.
+ */
+export async function extendLease(
+  unitId: number,
+  formData: FormData,
+): Promise<{ ok: boolean; error?: string }> {
+  const newStart = optStr(formData, 'lease_start');
+  const newEnd   = optStr(formData, 'lease_end');
+  const newRent  = num(formData, 'monthly_rent');
+  const notes    = optStr(formData, 'notes');
+
+  if (!newStart || !newEnd) return { ok: false, error: 'New lease start and end dates are required.' };
+  if (newEnd <= newStart)   return { ok: false, error: 'Lease end must be after lease start.' };
+  if (newRent <= 0)         return { ok: false, error: 'Monthly rent must be greater than 0.' };
+
+  try {
+    await sql.transaction([
+      sql`
+        INSERT INTO rent_leases (unit_id, lease_start, lease_end, monthly_rent, tenant_first_name, tenant_last_name, notes)
+        SELECT id, lease_start, lease_end, monthly_rent, tenant_first_name, tenant_last_name, ${notes}
+        FROM rent_units
+        WHERE id = ${unitId} AND (lease_start IS NOT NULL OR lease_end IS NOT NULL)
+      `,
+      sql`
+        UPDATE rent_units SET
+          lease_start  = ${newStart},
+          lease_end    = ${newEnd},
+          monthly_rent = ${newRent}
+        WHERE id = ${unitId}
+      `,
+    ]);
+    revalidatePath('/rent');
+    return { ok: true };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : 'Failed to extend lease.';
+    return {
+      ok: false,
+      error: msg.includes('rent_leases') && msg.includes('does not exist')
+        ? 'The rent_leases table does not exist yet — run the migration in scripts/schema.sql.'
+        : msg,
+    };
   }
 }
 
