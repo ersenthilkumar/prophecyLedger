@@ -7,6 +7,7 @@ import { PageHeader } from '@/app/components/AppShell';
 import { confirmSuggestion, dismissSuggestion, assignAndConfirm } from '@/app/actions/import';
 import type { SuggestedPayment } from '@/app/actions/import';
 import type { LoanRecord } from '@/app/actions';
+import { usePermissions } from '@/app/components/PermissionsContext';
 
 const CONFIDENCE_CFG = {
   high:   { label: 'High',   bg: 'bg-emerald-100', text: 'text-emerald-700', dot: 'bg-emerald-500' },
@@ -91,17 +92,27 @@ function SuggestionRow({ s, loans }: { s: SuggestedPayment; loans: LoanRecord[] 
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [showAssign, setShowAssign] = useState(false);
+  const [rowError, setRowError] = useState('');
+  const { can } = usePermissions();
+  const canManage = can('bank.manage');
   const cfg = CONFIDENCE_CFG[s.confidence];
 
   function handleConfirm() {
+    setRowError('');
     startTransition(async () => {
-      await confirmSuggestion(s.id);
+      const res = await confirmSuggestion(s.id);
+      if (!res.ok) setRowError(res.error ?? 'Failed to confirm.');
       router.refresh();
     });
   }
   function handleDismiss() {
+    setRowError('');
     startTransition(async () => {
-      await dismissSuggestion(s.id);
+      try {
+        await dismissSuggestion(s.id);
+      } catch (e) {
+        setRowError(e instanceof Error ? e.message : 'Failed to dismiss.');
+      }
       router.refresh();
     });
   }
@@ -136,6 +147,8 @@ function SuggestionRow({ s, loans }: { s: SuggestedPayment; loans: LoanRecord[] 
         ) : (
           <p className="text-xs text-slate-400 italic">No loan matched</p>
         )}
+        {rowError && <p className="text-xs text-red-600">{rowError}</p>}
+        {canManage ? (
         <div className="flex gap-2 pt-1">
           {s.loan_id ? (
             <button onClick={handleConfirm} disabled={isPending}
@@ -153,6 +166,7 @@ function SuggestionRow({ s, loans }: { s: SuggestedPayment; loans: LoanRecord[] 
             Dismiss
           </button>
         </div>
+        ) : <p className="text-xs text-slate-400">View only</p>}
       </div>
 
       {/* Desktop row */}
@@ -179,6 +193,7 @@ function SuggestionRow({ s, loans }: { s: SuggestedPayment; loans: LoanRecord[] 
           </span>
         </td>
         <td className="px-4 py-3.5">
+          {canManage ? (
           <div className="flex items-center gap-2">
             {s.loan_id ? (
               <button onClick={handleConfirm} disabled={isPending}
@@ -196,6 +211,8 @@ function SuggestionRow({ s, loans }: { s: SuggestedPayment; loans: LoanRecord[] 
               Dismiss
             </button>
           </div>
+          ) : <span className="text-xs text-slate-400">View only</span>}
+          {rowError && <p className="mt-1 text-xs text-red-600 max-w-[220px]">{rowError}</p>}
         </td>
       </tr>
     </>

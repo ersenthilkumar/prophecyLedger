@@ -21,6 +21,34 @@ export async function sendEmail(msg: { to: string; subject: string; html: string
   return data?.id ?? null;
 }
 
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+export async function sendInviteEmail(to: string, name: string, setPasswordUrl: string, invitedBy: string, roleLabel: string) {
+  await sendEmail({
+    to,
+    subject: `${invitedBy} invited you to ProphecyLedger`,
+    html: `
+      <div style="font-family:sans-serif;max-width:480px;margin:0 auto;padding:32px 24px;background:#f8fafc;border-radius:12px;">
+        <div style="text-align:center;margin-bottom:24px;">
+          <div style="display:inline-flex;align-items:center;justify-content:center;width:52px;height:52px;border-radius:14px;background:#1D4ED8;font-weight:900;color:#fff;font-size:16px;">PL</div>
+          <h1 style="margin:12px 0 4px;font-size:18px;color:#0f172a;">ProphecyLedger</h1>
+        </div>
+        <p style="font-size:14px;color:#334155;margin:0 0 12px;">Hi ${escapeHtml(name)},</p>
+        <p style="font-size:14px;color:#475569;margin:0 0 20px;line-height:1.6;">
+          ${escapeHtml(invitedBy)} has given you access to ProphecyLedger as <strong>${escapeHtml(roleLabel)}</strong>.
+          Set your password to sign in. This link expires in <strong>72 hours</strong>.
+        </p>
+        <a href="${setPasswordUrl}" style="display:block;text-align:center;background:#1D4ED8;color:#fff;font-weight:700;font-size:14px;text-decoration:none;padding:13px 24px;border-radius:10px;">
+          Set your password
+        </a>
+        <p style="font-size:11px;color:#94a3b8;margin:16px 0 0;word-break:break-all;">${setPasswordUrl}</p>
+      </div>`,
+    text: `Hi ${name},\n\n${invitedBy} has given you access to ProphecyLedger as ${roleLabel}.\nSet your password (link expires in 72 hours):\n${setPasswordUrl}\n`,
+  });
+}
+
 export async function sendPasswordResetEmail(to: string, resetUrl: string) {
   const { error } = await getResend().emails.send({
     from: MAIL_FROM,

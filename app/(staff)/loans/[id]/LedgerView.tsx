@@ -7,7 +7,9 @@ import {
   addPayment, updatePayment, deletePayment,
   updateLoanStatus, deleteLoan, updateBorrower, updateLoan,
 } from '@/app/actions';
-import type { LoanRecord, Payment } from '@/app/actions';
+import type { LoanRecord, Payment, ActionResult } from '@/app/actions';
+import type { AuditEntry } from '@/lib/audit';
+import { usePermissions } from '@/app/components/PermissionsContext';
 import { interestOwed, interestForMonth, monthKey, monthLabel, todayYMD } from '@/lib/interest';
 
 const STATUSES = ['application', 'in_review', 'approved', 'active', 'paid_off', 'defaulted'] as const;
@@ -59,9 +61,19 @@ function shortMonth(month: string) {
   return new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
 }
 
-export default function LedgerView({ loan, payments: initialPayments }: { loan: LoanRecord; payments: Payment[] }) {
+export default function LedgerView({ loan, payments: initialPayments, audit = [] }: { loan: LoanRecord; payments: Payment[]; audit?: AuditEntry[] }) {
   const router = useRouter();
   const payments = initialPayments;
+  const { can, needsApproval, mode } = usePermissions();
+  const [banner, setBanner] = useState<{ kind: 'info' | 'pending' | 'error'; text: string } | null>(null);
+
+  /** Show the outcome of an action at the top of the page. */
+  function showResult(res: ActionResult, fallbackError: string) {
+    if (!res.ok) setBanner({ kind: 'error', text: res.error ?? fallbackError });
+    else if (res.pending) setBanner({ kind: 'pending', text: res.message ?? 'Sent for approval.' });
+    else if (res.message) setBanner({ kind: 'info', text: res.message });
+    else setBanner(null);
+  }
 
   const [showAdd, setShowAdd]              = useState(false);
   const [editingPayment, setEditingPayment] = useState<Payment | null>(null);
@@ -174,16 +186,34 @@ export default function LedgerView({ loan, payments: initialPayments }: { loan: 
     fd.set('loan_id', String(loan.id));
     const waivedFee = parseFloat(lateFeeInput) || 0;
     if (lateFeeWaived) {
-      // Record no fee, but keep a trace of what was waived in the notes
+      // The server applies the waiver now or sends it for approval, and writes the note
       fd.set('late_fee', '0');
-      const note = `Late fee waived${waivedFee > 0 ? ` (${currency(waivedFee)})` : ''}`;
-      const existing = ((fd.get('notes') as string) ?? '').trim();
-      fd.set('notes', existing ? `${existing} · ${note}` : note);
+      fd.set('late_fee_waived', String(waivedFee));
     }
     startTransition(async () => {
       const res = await addPayment(fd);
-      if (res.ok) { setShowAdd(false); router.refresh(); }
+      if (res.ok) { setShowAdd(false); showResult(res, ''); router.refresh(); }
       else setFormError(res.error ?? 'Failed to record payment.');
+    });
+  }
+
+  const canEditBorrower = can('loan.edit_borrower');
+  const canEditTerms    = can('loan.edit_terms');
+
+  function removePayment(p: Payment) {
+    if (!confirm(needsApproval('payment.delete')
+      ? 'Request reversal of this payment? An approver must confirm it.'
+      : 'Delete this payment record?')) return;
+    let reason: string | undefined;
+    if (needsApproval('payment.delete')) {
+      const r = window.prompt('Reason for reversing this payment (sent to an approver):');
+      if (r === null) return;
+      reason = r;
+    }
+    startTransition(async () => {
+      const res = await deletePayment(p.id, loan.id, reason);
+      showResult(res, 'Failed to delete payment.');
+      router.refresh();
     });
   }
 
@@ -230,27 +260,45 @@ export default function LedgerView({ loan, payments: initialPayments }: { loan: 
             </p>
           </div>
           <div className="flex flex-wrap gap-2.5">
-            <button type="button" onClick={() => { setEditTab('borrower'); setShowEdit(true); }}
-              className="h-11 px-4 rounded-[10px] border border-slate-300 bg-white text-slate-900 text-sm font-semibold hover:bg-slate-50 transition-colors">
-              Edit
-            </button>
-            <button type="button" disabled={isPending}
-              onClick={() => {
-                if (!confirm('Delete this loan record? This cannot be undone.')) return;
-                startTransition(async () => {
-                  await deleteLoan(loan.id);
-                  router.push('/');
-                });
-              }}
-              className="h-11 px-4 rounded-[10px] border border-red-200 bg-white text-red-700 text-sm font-semibold hover:bg-red-50 transition-colors disabled:opacity-50">
-              Delete
-            </button>
-            <button type="button" onClick={openAddPayment}
-              className="h-11 px-5 rounded-[10px] bg-[#1D4ED8] hover:bg-[#1E3A8A] text-white text-sm font-semibold transition-colors">
-              Record payment
-            </button>
+            {(canEditBorrower || canEditTerms) && (
+              <button type="button" onClick={() => { setEditTab(canEditBorrower ? 'borrower' : 'loan'); setEditError(''); setShowEdit(true); }}
+                className="h-11 px-4 rounded-[10px] border border-slate-300 bg-white text-slate-900 text-sm font-semibold hover:bg-slate-50 transition-colors">
+                Edit
+              </button>
+            )}
+            {mode('loan.delete') === 'allow' && (
+              <button type="button" disabled={isPending}
+                onClick={() => {
+                  if (!confirm('Delete this loan record? This cannot be undone.')) return;
+                  startTransition(async () => {
+                    const res = await deleteLoan(loan.id);
+                    if (res.ok) router.push('/');
+                    else showResult(res, 'Failed to delete loan.');
+                  });
+                }}
+                className="h-11 px-4 rounded-[10px] border border-red-200 bg-white text-red-700 text-sm font-semibold hover:bg-red-50 transition-colors disabled:opacity-50">
+                Delete
+              </button>
+            )}
+            {can('payment.record') && (
+              <button type="button" onClick={openAddPayment}
+                className="h-11 px-5 rounded-[10px] bg-[#1D4ED8] hover:bg-[#1E3A8A] text-white text-sm font-semibold transition-colors">
+                Record payment
+              </button>
+            )}
           </div>
         </header>
+
+        {banner && (
+          <div role="status" className={`flex items-start justify-between gap-3 rounded-xl px-4 py-3 text-sm font-medium border ${
+            banner.kind === 'error' ? 'bg-red-50 border-red-200 text-red-700'
+              : banner.kind === 'pending' ? 'bg-amber-50 border-amber-200 text-amber-900'
+              : 'bg-blue-50 border-blue-200 text-blue-900'
+          }`}>
+            <span>{banner.text}</span>
+            <button type="button" onClick={() => setBanner(null)} aria-label="Dismiss" className="shrink-0 text-current opacity-60 hover:opacity-100">✕</button>
+          </div>
+        )}
 
         <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">
           {metrics.map(m => (
@@ -314,6 +362,7 @@ export default function LedgerView({ loan, payments: initialPayments }: { loan: 
             </div>
 
             {/* Status update */}
+            {can('loan.status') && (
             <div className="pt-4 border-t border-slate-100">
               <p className="text-[10.5px] font-bold text-slate-400 uppercase tracking-[0.1em] mb-3">Update Status</p>
               <div className="flex flex-wrap gap-2">
@@ -322,10 +371,19 @@ export default function LedgerView({ loan, payments: initialPayments }: { loan: 
                   const active = loan.status === s;
                   return (
                     <button key={s} disabled={isPending}
-                      onClick={() => startTransition(async () => {
-                        await updateLoanStatus(loan.id, s);
-                        router.refresh();
-                      })}
+                      onClick={() => {
+                        let reason: string | undefined;
+                        if (needsApproval('loan.status') && s !== loan.status) {
+                          const r = window.prompt(`Reason for changing status to ${c.label} (sent to an approver):`);
+                          if (r === null) return;
+                          reason = r;
+                        }
+                        startTransition(async () => {
+                          const res = await updateLoanStatus(loan.id, s, reason);
+                          showResult(res, 'Failed to update status.');
+                          router.refresh();
+                        });
+                      }}
                       className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold border transition-all duration-150 disabled:opacity-50 ${
                         active
                           ? `${c.bg} ${c.text} border-transparent ring-1 ring-current`
@@ -339,6 +397,7 @@ export default function LedgerView({ loan, payments: initialPayments }: { loan: 
                 })}
               </div>
             </div>
+            )}
           </div>
         </div>
 
@@ -390,15 +449,17 @@ export default function LedgerView({ loan, payments: initialPayments }: { loan: 
                   {years.map(y => <option key={y} value={y}>{y}</option>)}
                 </select>
               )}
-              <button
-                onClick={openAddPayment}
-                className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 active:scale-95 transition-all text-white text-xs font-bold px-4 py-2 rounded-xl shadow-sm"
-              >
-                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 4v16m8-8H4" />
-                </svg>
-                Record Payment
-              </button>
+              {can('payment.record') && (
+                <button
+                  onClick={openAddPayment}
+                  className="flex items-center gap-1.5 bg-[#1D4ED8] hover:bg-[#1E3A8A] active:scale-95 transition-all text-white text-xs font-bold px-4 py-2 rounded-xl shadow-sm"
+                >
+                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 4v16m8-8H4" />
+                  </svg>
+                  Record Payment
+                </button>
+              )}
             </div>
           </div>
 
@@ -435,19 +496,20 @@ export default function LedgerView({ loan, payments: initialPayments }: { loan: 
                           {p.notes && <p className="text-xs text-slate-400 mt-1">{p.notes}</p>}
                         </div>
                         <div className="flex flex-col items-end gap-2 shrink-0">
-                          <button disabled={isPending}
-                            onClick={() => { setFormError(''); setEditingPayment(p); }}
-                            className="text-xs font-semibold text-indigo-500 hover:text-indigo-700 disabled:opacity-50">
-                            Edit
-                          </button>
-                          <button disabled={isPending}
-                            onClick={() => {
-                              if (!confirm('Delete this payment record?')) return;
-                              startTransition(async () => { await deletePayment(p.id, loan.id); router.refresh(); });
-                            }}
-                            className="text-xs font-semibold text-slate-300 hover:text-red-400 disabled:opacity-50">
-                            Delete
-                          </button>
+                          {can('payment.edit') && (
+                            <button disabled={isPending}
+                              onClick={() => { setFormError(''); setEditingPayment(p); }}
+                              className="text-xs font-semibold text-indigo-500 hover:text-indigo-700 disabled:opacity-50">
+                              Edit
+                            </button>
+                          )}
+                          {can('payment.delete') && (
+                            <button disabled={isPending}
+                              onClick={() => removePayment(p)}
+                              className="text-xs font-semibold text-slate-500 hover:text-red-500 disabled:opacity-50">
+                              Delete
+                            </button>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -508,19 +570,20 @@ export default function LedgerView({ loan, payments: initialPayments }: { loan: 
                     <td className="px-5 py-4 text-slate-400 max-w-[160px] truncate text-xs">{p.notes || <span className="text-slate-200">—</span>}</td>
                     <td className="px-5 py-4 text-right">
                       <div className="flex items-center justify-end gap-3">
-                        <button disabled={isPending}
-                          onClick={() => { setFormError(''); setEditingPayment(p); }}
-                          className="text-slate-400 hover:text-indigo-500 transition-colors text-xs font-semibold disabled:opacity-50">
-                          Edit
-                        </button>
-                        <button disabled={isPending}
-                          onClick={() => {
-                            if (!confirm('Delete this payment record?')) return;
-                            startTransition(async () => { await deletePayment(p.id, loan.id); router.refresh(); });
-                          }}
-                          className="text-slate-300 hover:text-red-400 transition-colors text-xs font-semibold disabled:opacity-50">
-                          Delete
-                        </button>
+                        {can('payment.edit') && (
+                          <button disabled={isPending}
+                            onClick={() => { setFormError(''); setEditingPayment(p); }}
+                            className="text-slate-500 hover:text-indigo-600 transition-colors text-xs font-semibold disabled:opacity-50">
+                            Edit
+                          </button>
+                        )}
+                        {can('payment.delete') && (
+                          <button disabled={isPending}
+                            onClick={() => removePayment(p)}
+                            className="text-slate-500 hover:text-red-500 transition-colors text-xs font-semibold disabled:opacity-50">
+                            Delete
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -544,6 +607,7 @@ export default function LedgerView({ loan, payments: initialPayments }: { loan: 
             </table>
           </div>
         </div>
+        <AuditTrail entries={audit} />
       </main>
 
       {/* ── Edit Loan/Borrower Modal ── */}
@@ -565,7 +629,7 @@ export default function LedgerView({ loan, payments: initialPayments }: { loan: 
             </div>
 
             <div className="px-6 pt-4 flex gap-1 shrink-0">
-              {(['borrower', 'loan'] as const).map(tab => (
+              {(['borrower', 'loan'] as const).filter(tab => tab === 'borrower' ? canEditBorrower : canEditTerms).map(tab => (
                 <button
                   key={tab}
                   type="button"
@@ -589,7 +653,7 @@ export default function LedgerView({ loan, payments: initialPayments }: { loan: 
                   const res = editTab === 'borrower'
                     ? await updateBorrower(loan.borrower_id, fd)
                     : await updateLoan(loan.id, fd);
-                  if (res.ok) { setShowEdit(false); router.refresh(); }
+                  if (res.ok) { setShowEdit(false); showResult(res, ''); router.refresh(); }
                   else setEditError(res.error ?? 'Failed to save.');
                 });
               }}
@@ -655,6 +719,9 @@ export default function LedgerView({ loan, payments: initialPayments }: { loan: 
                         className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-slate-700 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent resize-none transition shadow-sm"
                       />
                     </div>
+                    {needsApproval('loan.edit_terms') && (
+                      <ApprovalReason notice="Changes to loan terms will be sent for approval before they take effect." />
+                    )}
                   </>
                 )}
                 {editError && (
@@ -698,7 +765,7 @@ export default function LedgerView({ loan, payments: initialPayments }: { loan: 
                 setFormError('');
                 startTransition(async () => {
                   const res = await updatePayment(editingPayment.id, fd);
-                  if (res.ok) { setEditingPayment(null); router.refresh(); }
+                  if (res.ok) { setEditingPayment(null); showResult(res, ''); router.refresh(); }
                   else setFormError(res.error ?? 'Failed to update payment.');
                 });
               }}
@@ -743,6 +810,9 @@ export default function LedgerView({ loan, payments: initialPayments }: { loan: 
                 <input type="text" name="notes" defaultValue={editingPayment.notes ?? ''} placeholder="e.g. Check #1234, wire transfer…"
                   className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent transition-all" />
               </div>
+              {needsApproval('payment.edit') && (
+                <ApprovalReason notice="Changes to a recorded payment will be sent for approval before they take effect." />
+              )}
               {formError && <div className="p-3 rounded-xl bg-red-50 border border-red-100 text-red-500 text-xs">{formError}</div>}
               <div className="flex justify-between items-center pt-1">
                 <button type="button" onClick={() => setEditingPayment(null)} className="text-sm text-slate-500 hover:text-slate-800 font-semibold transition-colors">Cancel</button>
@@ -893,6 +963,11 @@ export default function LedgerView({ loan, payments: initialPayments }: { loan: 
                 <input type="text" name="notes" placeholder="e.g. Check #1234, wire transfer…"
                   className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent transition-all" />
               </div>
+              {(needsApproval('payment.record') || (lateFeeWaived && needsApproval('payment.waive_fee'))) && (
+                <ApprovalReason notice={needsApproval('payment.record')
+                  ? 'This payment will be sent for approval before it is posted.'
+                  : 'The payment will be posted now; the late fee waiver will be sent for approval.'} />
+              )}
               {formError && <div className="p-3 rounded-xl bg-red-50 border border-red-100 text-red-500 text-xs">{formError}</div>}
               <div className="flex justify-between items-center pt-1">
                 <button type="button" onClick={() => setShowAdd(false)} className="text-sm text-slate-500 hover:text-slate-800 font-semibold transition-colors">Cancel</button>
@@ -906,6 +981,54 @@ export default function LedgerView({ loan, payments: initialPayments }: { loan: 
         </div>
       )}
     </div>
+  );
+}
+
+/** Amber notice plus the optional "reason for approval" field (submitted as approval_reason). */
+function ApprovalReason({ notice }: { notice: string }) {
+  return (
+    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 space-y-2">
+      <p className="text-xs font-semibold text-amber-900">{notice}</p>
+      <label className="block">
+        <span className="block text-xs font-bold text-amber-900 mb-1">Reason for approval</span>
+        <textarea name="approval_reason" rows={2} placeholder="Explain why, for the approver"
+          className="w-full border border-amber-200 bg-white rounded-lg px-3 py-2 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-400 resize-none" />
+      </label>
+    </div>
+  );
+}
+
+function AuditTrail({ entries }: { entries: AuditEntry[] }) {
+  return (
+    <section aria-labelledby="audit-h" className="bg-white rounded-[14px] border border-slate-200">
+      <div className="px-6 py-4 border-b border-slate-100">
+        <h2 id="audit-h" className="text-sm font-bold text-slate-900">Audit trail</h2>
+        <p className="text-xs text-slate-500 mt-0.5">Every change to this loan, who made it, and who approved it</p>
+      </div>
+      {entries.length === 0 ? (
+        <p className="px-6 py-6 text-sm text-slate-500">No recorded changes yet.</p>
+      ) : (
+        <ol className="divide-y divide-slate-100">
+          {entries.map(e => (
+            <li key={e.id} className="px-6 py-3">
+              <p className="text-sm text-slate-900">{e.summary}</p>
+              <p className="mt-0.5 text-xs text-slate-500">
+                {[e.actor_name, e.actor_role, new Date(e.at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })].filter(Boolean).join(' · ')}
+              </p>
+              {!!e.details?.changes?.length && (
+                <ul className="mt-1.5 space-y-0.5">
+                  {e.details.changes.map((c, i) => (
+                    <li key={i} className="text-xs text-slate-600">
+                      <span className="font-semibold">{c.field}:</span> <span className="line-through text-slate-400">{c.before}</span> → <span className="text-slate-900">{c.after}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
   );
 }
 

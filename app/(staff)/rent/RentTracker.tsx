@@ -8,6 +8,7 @@ import {
   getRentPayments, getLeaseHistory, extendLease,
 } from '@/app/actions/rent';
 import { PageHeader } from '@/app/components/AppShell';
+import { usePermissions } from '@/app/components/PermissionsContext';
 import type { RentUnit, RentPayment, RentAlert, RentLease } from '@/app/actions/rent';
 import { SortableHeader, sortRows, useSort } from '@/app/components/SortableHeader';
 
@@ -225,6 +226,7 @@ export default function RentTracker({
     return matchStatus && matchSearch;
   });
 
+  const canManage = usePermissions().can('rent.manage');
   const { sortKey, sortDir, toggleSort } = useSort<UnitSortKey>();
   const sorted = sortRows(filtered, sortKey, sortDir, {
     property:     u => `${u.address} ${u.unit_number ?? ''}`.trim(),
@@ -448,6 +450,7 @@ export default function RentTracker({
                     </p>
                     <p className="text-indigo-200/80 text-base font-semibold mt-2">{currency(selectedUnit.monthly_rent)}<span className="text-indigo-300/40 text-sm font-normal">/month</span></p>
                   </div>
+                  {canManage && (
                   <div className="flex gap-2 shrink-0">
                     <button onClick={() => { setShowEdit(true); setFormError(''); }} className="flex items-center gap-1.5 bg-white/10 hover:bg-white/20 text-white text-xs font-semibold px-3 py-2 rounded-xl transition-colors">
                       <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg>
@@ -458,6 +461,7 @@ export default function RentTracker({
                       Delete
                     </button>
                   </div>
+                  )}
                 </div>
               </div>
 
@@ -472,10 +476,12 @@ export default function RentTracker({
                   <div className="bg-slate-50 rounded-xl p-4">
                     <div className="flex items-center justify-between mb-3">
                       <h3 className="text-xs font-bold text-slate-400 uppercase tracking-widest">Lease Details</h3>
-                      <button onClick={() => { setFormError(''); setShowExtend(true); }}
-                        className="text-xs font-bold text-indigo-500 hover:text-indigo-700">
-                        Extend Lease
-                      </button>
+                      {canManage && (
+                        <button onClick={() => { setFormError(''); setShowExtend(true); }}
+                          className="text-xs font-bold text-indigo-500 hover:text-indigo-700">
+                          Extend Lease
+                        </button>
+                      )}
                     </div>
                     <DR label="Start Date" value={selectedUnit.lease_start} />
                     <DR label="End Date" value={selectedUnit.lease_end} />
@@ -507,12 +513,14 @@ export default function RentTracker({
             <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
               <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
                 <h3 className="text-base font-bold text-slate-800">Lease History</h3>
-                <button
-                  onClick={() => { setFormError(''); setShowExtend(true); }}
-                  className="flex items-center gap-1.5 bg-[#1D4ED8] hover:bg-[#1E3A8A] text-white text-xs font-bold px-3 py-2 rounded-xl transition-colors"
-                >
-                  <IPlus /> Extend Lease
-                </button>
+                {canManage && (
+                  <button
+                    onClick={() => { setFormError(''); setShowExtend(true); }}
+                    className="flex items-center gap-1.5 bg-[#1D4ED8] hover:bg-[#1E3A8A] text-white text-xs font-bold px-3 py-2 rounded-xl transition-colors"
+                  >
+                    <IPlus /> Extend Lease
+                  </button>
+                )}
               </div>
               {leaseStatus === 'missing' ? (
                 <div className="p-6 text-sm text-slate-500">
@@ -588,12 +596,14 @@ export default function RentTracker({
             <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
               <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
                 <h3 className="text-base font-bold text-slate-800">Payment History</h3>
-                <button
-                  onClick={() => setShowAddPayment(true)}
-                  className="flex items-center gap-1.5 bg-[#1D4ED8] hover:bg-[#1E3A8A] text-white text-xs font-bold px-3 py-2 rounded-xl transition-colors"
-                >
-                  <IPlus /> Record Payment
-                </button>
+                {canManage && (
+                  <button
+                    onClick={() => setShowAddPayment(true)}
+                    className="flex items-center gap-1.5 bg-[#1D4ED8] hover:bg-[#1E3A8A] text-white text-xs font-bold px-3 py-2 rounded-xl transition-colors"
+                  >
+                    <IPlus /> Record Payment
+                  </button>
+                )}
               </div>
               {paymentsLoading ? (
                 <div className="p-8 text-center text-slate-400 text-sm">Loading…</div>
@@ -621,10 +631,10 @@ export default function RentTracker({
                           <td className="px-4 py-3 text-right text-slate-500">{p.late_fee > 0 ? currencyFull(p.late_fee) : '—'}</td>
                           <td className="px-4 py-3 text-slate-400 truncate max-w-[160px]">{p.notes ?? '—'}</td>
                           <td className="px-4 py-3">
-                            <div className="flex gap-2 justify-end">
+                            {canManage && <div className="flex gap-2 justify-end">
                               <button onClick={() => setEditPayment(p)} className="text-xs text-indigo-500 hover:text-indigo-700 font-semibold">Edit</button>
                               <button onClick={() => handleDeletePayment(p.id)} className="text-xs text-red-400 hover:text-red-600 font-semibold">Del</button>
-                            </div>
+                            </div>}
                           </td>
                         </tr>
                       ))}
@@ -644,7 +654,7 @@ export default function RentTracker({
             eyebrow="Rental income"
             title="Rent properties"
             subtitle="Units, tenants, leases and rent collected"
-            actions={
+            actions={canManage &&
               <button type="button" onClick={() => setShowAdd(true)} className="inline-flex items-center gap-2 h-11 px-4 rounded-[10px] bg-[#1D4ED8] hover:bg-[#1E3A8A] text-white text-sm font-semibold transition-colors">
                 <IPlus /> Add property
               </button>
@@ -706,7 +716,7 @@ export default function RentTracker({
             {filtered.length === 0 ? (
               <div className="p-12 text-center">
                 <p className="text-slate-400 text-sm">No properties found.</p>
-                <button onClick={() => setShowAdd(true)} className="mt-3 text-indigo-500 text-sm font-semibold hover:text-indigo-700">Add your first property →</button>
+                {canManage && <button onClick={() => setShowAdd(true)} className="mt-3 text-indigo-500 text-sm font-semibold hover:text-indigo-700">Add your first property →</button>}
               </div>
             ) : (
               <>

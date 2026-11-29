@@ -3,6 +3,8 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { signOutAction } from '@/app/actions/auth';
+import { PermissionsProvider } from './PermissionsContext';
+import type { Mode, Perm, Role } from '@/lib/authz';
 
 type NavItem = { href: string; label: string; icon: string; match: (p: string) => boolean; badge?: number };
 
@@ -12,6 +14,9 @@ const ICONS = {
   reminders: 'M3 8l9 6 9-6M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z',
   imports:   'M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2',
   rent:      'M3 21h18M5 21V10l7-5 7 5v11M9 21v-6h6v6',
+  approvals: 'M9 12l2 2 4-4M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z',
+  audit:     'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2M9 12h6M9 16h4',
+  team:      'M17 20h5v-2a3 3 0 00-5.4-1.8M17 20H7m10 0v-2c0-.7-.1-1.3-.4-1.8M7 20H2v-2a3 3 0 015.4-1.8M7 20v-2c0-.7.1-1.3.4-1.8m0 0a5 5 0 019.2 0M15 7a3 3 0 11-6 0 3 3 0 016 0z',
   settings:  'M12 15a3 3 0 100-6 3 3 0 000 6zM19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z',
 };
 
@@ -24,13 +29,16 @@ function Icon({ d }: { d: string }) {
 }
 
 export default function AppShell({
-  userName, pendingImports, children,
+  user, perms, pendingImports, pendingApprovals, children,
 }: {
-  userName: string;
+  user: { id: number; name: string; role: Role; roleLabel: string };
+  perms: Record<Perm, Mode>;
   pendingImports: number;
+  pendingApprovals: number;
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
+  const userName = user.name;
 
   const nav: NavItem[] = [
     { href: '/',            label: 'Portfolio',       icon: ICONS.portfolio, match: p => p === '/' || p.startsWith('/loans') },
@@ -38,6 +46,9 @@ export default function AppShell({
     { href: '/reminders',   label: 'Reminders',       icon: ICONS.reminders, match: p => p.startsWith('/reminders') },
     { href: '/suggestions', label: 'Bank imports',    icon: ICONS.imports,   match: p => p.startsWith('/suggestions'), badge: pendingImports },
     { href: '/rent',        label: 'Rent properties', icon: ICONS.rent,      match: p => p.startsWith('/rent') },
+    { href: '/approvals',   label: 'Approvals',       icon: ICONS.approvals, match: p => p.startsWith('/approvals'), badge: pendingApprovals },
+    ...(perms['audit.view'] !== 'deny' ? [{ href: '/audit', label: 'Audit log', icon: ICONS.audit, match: (p: string) => p.startsWith('/audit') }] : []),
+    ...(perms['users.manage'] !== 'deny' ? [{ href: '/team', label: 'Team', icon: ICONS.team, match: (p: string) => p.startsWith('/team') }] : []),
     { href: '/settings',    label: 'Settings',        icon: ICONS.settings,  match: p => p.startsWith('/settings') },
   ];
 
@@ -84,6 +95,7 @@ export default function AppShell({
             <span className="w-[34px] h-[34px] rounded-full bg-slate-700 text-white text-xs font-bold hidden lg:flex items-center justify-center">{initials}</span>
             <div className="min-w-0 flex-1 hidden lg:block">
               <p className="text-white text-[13px] font-semibold truncate">{userName || 'Signed in'}</p>
+              <p className="text-slate-400 text-[11px] truncate">{user.roleLabel}</p>
             </div>
             <form action={signOutAction}>
               <button type="submit" className="min-h-11 px-3 rounded-lg text-xs font-semibold text-slate-300 hover:text-white hover:bg-white/10 transition-colors">
@@ -94,7 +106,11 @@ export default function AppShell({
         </div>
       </aside>
 
-      <div className="flex-1 min-w-0">{children}</div>
+      <div className="flex-1 min-w-0">
+        <PermissionsProvider value={{ userId: user.id, role: user.role, roleLabel: user.roleLabel, perms }}>
+          {children}
+        </PermissionsProvider>
+      </div>
     </div>
   );
 }

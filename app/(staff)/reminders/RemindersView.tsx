@@ -4,6 +4,7 @@ import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { PageHeader } from '@/app/components/AppShell';
+import { usePermissions } from '@/app/components/PermissionsContext';
 import { previewReminder, sendReminders } from '@/app/actions/reminders';
 import type { ReminderCandidate, SendResult } from '@/lib/reminders';
 
@@ -23,7 +24,8 @@ function fmtDateTime(s: string) {
 export default function RemindersView({ candidates, userEmail }: { candidates: ReminderCandidate[]; userEmail: string }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
-  const sendable = candidates.filter(c => c.email);
+  const canSend = usePermissions().can('reminders.send');
+  const sendable = canSend ? candidates.filter(c => c.email) : [];
 
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [note, setNote]         = useState('');
@@ -122,10 +124,12 @@ export default function RemindersView({ candidates, userEmail }: { candidates: R
               <h2 className="text-sm font-bold text-slate-900">Borrowers with interest due</h2>
               <p className="text-xs text-slate-400 mt-0.5">Amounts are recalculated when you send.</p>
             </div>
+            {canSend ? (
             <button onClick={() => send([...selected])} disabled={isPending || selected.size === 0}
               className="bg-[#1D4ED8] hover:bg-[#1E3A8A] disabled:opacity-40 text-white text-xs font-bold px-4 py-2 rounded-xl shadow-sm transition-colors">
               {isPending ? 'Working…' : `Send to selected (${selected.size})`}
             </button>
+            ) : <span className="text-xs font-semibold text-slate-500">View only — your role can’t send reminders</span>}
           </div>
 
           {candidates.length === 0 ? (
@@ -186,8 +190,8 @@ export default function RemindersView({ candidates, userEmail }: { candidates: R
                         <td className="px-4 py-4">
                           <div className="flex items-center justify-end gap-3 text-xs font-semibold whitespace-nowrap">
                             <button onClick={() => openPreview(c.loan_id)} disabled={isPending} className="text-slate-500 hover:text-indigo-600 disabled:opacity-50">Preview</button>
-                            <button onClick={() => sendTest(c.loan_id)} disabled={isPending} className="text-slate-500 hover:text-indigo-600 disabled:opacity-50">Test</button>
-                            <button onClick={() => send([c.loan_id])} disabled={isPending || !c.email} className="text-indigo-600 hover:text-indigo-800 disabled:opacity-40">Send</button>
+                            {canSend && <button onClick={() => sendTest(c.loan_id)} disabled={isPending} className="text-slate-500 hover:text-indigo-600 disabled:opacity-50">Test</button>}
+                            {canSend && <button onClick={() => send([c.loan_id])} disabled={isPending || !c.email} className="text-indigo-600 hover:text-indigo-800 disabled:opacity-40">Send</button>}
                           </div>
                         </td>
                       </tr>
@@ -214,7 +218,7 @@ export default function RemindersView({ candidates, userEmail }: { candidates: R
               </button>
             </div>
             <iframe title="Email preview" srcDoc={preview.html} sandbox="" className="flex-1 min-h-[420px] w-full border-0 bg-slate-50" />
-            <div className="flex justify-end gap-3 px-6 py-4 border-t border-slate-100">
+            {canSend && <div className="flex justify-end gap-3 px-6 py-4 border-t border-slate-100">
               <button onClick={() => sendTest(preview.loanId)} disabled={isPending}
                 className="border border-slate-200 text-slate-600 text-sm font-semibold px-4 py-2 rounded-xl hover:bg-slate-50 disabled:opacity-50">
                 Send test
@@ -224,7 +228,7 @@ export default function RemindersView({ candidates, userEmail }: { candidates: R
                 className="bg-[#1D4ED8] hover:bg-[#1E3A8A] text-white text-sm font-bold px-4 py-2 rounded-xl disabled:opacity-40">
                 Send to borrower
               </button>
-            </div>
+            </div>}
           </div>
         </div>
       )}

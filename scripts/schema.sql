@@ -64,6 +64,11 @@ CREATE TABLE IF NOT EXISTS users (
   email         TEXT UNIQUE NOT NULL,
   name          TEXT NOT NULL,
   password_hash TEXT NOT NULL,
+  role          TEXT NOT NULL DEFAULT 'viewer'
+                CHECK (role IN ('admin', 'credit_officer', 'servicer', 'accountant', 'viewer')),
+  active        BOOLEAN NOT NULL DEFAULT TRUE,
+  last_login_at TIMESTAMPTZ,
+  invited_by    INTEGER REFERENCES users(id) ON DELETE SET NULL,
   created_at    TIMESTAMPTZ DEFAULT NOW()
 );
 
@@ -171,7 +176,11 @@ CREATE TABLE IF NOT EXISTS email_reminders (
 );
 CREATE INDEX IF NOT EXISTS email_reminders_loan_idx ON email_reminders (loan_id, sent_at DESC);
 
+-- Audit log and maker-checker approvals: see scripts/migrations/2026-11-30-phase2-roles-approvals-audit.sql
+-- for the full definitions (audit_log, approval_requests).
+
 -- Migrations for existing databases:
 -- ALTER TABLE loans ADD COLUMN IF NOT EXISTS wired_amount NUMERIC(14,2) DEFAULT 0;
 -- ALTER TABLE suggested_payments RENAME COLUMN plaid_transaction_id TO bank_transaction_id;
 -- ALTER TABLE payments ADD COLUMN IF NOT EXISTS interest_month DATE;
+-- Phase 2 (roles, approvals, audit): run scripts/migrations/2026-11-30-phase2-roles-approvals-audit.sql

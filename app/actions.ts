@@ -2,6 +2,14 @@
 
 import { sql } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
+import { AuthzError, modeFor, requireAllow, requirePerm, type Perm } from '@/lib/authz';
+import { audit, diff, getAuditLog, type AuditEntry } from '@/lib/audit';
+import { createApprovalRequest } from '@/lib/approvals';
+import {
+  applyBorrower, applyLoanTerms, applyPaymentEdit, createLoan, fdToFields, getBorrowerRow, getLoanLabel,
+  getLoanTerms, getPaymentRow, insertPayment, removeLoan, removePayment, setLoanStatus,
+  BORROWER_LABELS, LOAN_TERM_LABELS, PAYMENT_LABELS, usd, type Fields,
+} from '@/lib/ops';
 
 export type LoanRecord = {
   id: number;
@@ -69,107 +77,6 @@ export async function getLoans(): Promise<LoanRecord[]> {
   return rows as LoanRecord[];
 }
 
-function str(fd: FormData, key: string): string {
-  return ((fd.get(key) as string) ?? '').trim();
-}
-
-function num(fd: FormData, key: string): number {
-  return parseFloat(str(fd, key)) || 0;
-}
-
-function optInt(fd: FormData, key: string): number | null {
-  const v = str(fd, key);
-  return v ? parseInt(v) : null;
-}
-
-function optDate(fd: FormData, key: string): string | null {
-  const v = str(fd, key);
-  return v || null;
-}
-
-export async function addLoan(formData: FormData): Promise<{ ok: boolean; error?: string }> {
-  try {
-    const [borrower] = await sql`
-      INSERT INTO borrowers (first_name, last_name, email, phone, address, city, state, zip, dob, ssn, coborrower_first_name, coborrower_last_name)
-      VALUES (
-        ${str(formData, 'first_name')},
-        ${str(formData, 'last_name')},
-        ${str(formData, 'email')},
-        ${str(formData, 'phone')},
-        ${str(formData, 'borrower_address')},
-        ${str(formData, 'borrower_city')},
-        ${str(formData, 'borrower_state')},
-        ${str(formData, 'borrower_zip')},
-        ${str(formData, 'dob')},
-        ${str(formData, 'ssn')},
-        ${str(formData, 'coborrower_first_name') || null},
-        ${str(formData, 'coborrower_last_name')  || null}
-      )
-      RETURNING id
-    `;
-
-    const [property] = await sql`
-      INSERT INTO properties (address, city, state, zip, property_type, estimated_value, year_built, square_footage)
-      VALUES (
-        ${str(formData, 'property_address')},
-        ${str(formData, 'property_city')},
-        ${str(formData, 'property_state')},
-        ${str(formData, 'property_zip')},
-        ${str(formData, 'property_type')},
-        ${num(formData, 'estimated_value')},
-        ${optInt(formData, 'year_built')},
-        ${optInt(formData, 'square_footage')}
-      )
-      RETURNING id
-    `;
-
-    const loanNumber = `PC-${new Date().getFullYear()}-${String(Date.now()).slice(-6)}`;
-
-    await sql`
-      INSERT INTO loans (
-        loan_number, borrower_id, property_id,
-        loan_amount, wired_amount, interest_rate, loan_term,
-        origination_date, maturity_date,
-        loan_type, status, notes
-      )
-      VALUES (
-        ${loanNumber},
-        ${borrower.id},
-        ${property.id},
-        ${num(formData, 'loan_amount')},
-        ${num(formData, 'wired_amount')},
-        ${num(formData, 'interest_rate')},
-        ${parseInt(str(formData, 'loan_term')) || 0},
-        ${optDate(formData, 'origination_date')},
-        ${optDate(formData, 'maturity_date')},
-        ${str(formData, 'loan_type')},
-        ${str(formData, 'status') || 'application'},
-        ${str(formData, 'notes')}
-      )
-    `;
-
-    revalidatePath('/');
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: String(err) };
-  }
-}
-
-export async function updateLoanStatus(id: number, status: string): Promise<void> {
-  await sql`UPDATE loans SET status = ${status} WHERE id = ${id}`;
-  revalidatePath('/');
-}
-
-export async function deleteLoan(id: number): Promise<void> {
-  const [loan] = await sql`SELECT borrower_id, property_id FROM loans WHERE id = ${id}`;
-  if (loan) {
-    await sql`DELETE FROM loans     WHERE id = ${id}`;
-    await sql`DELETE FROM borrowers WHERE id = ${loan.borrower_id}`;
-    await sql`DELETE FROM properties WHERE id = ${loan.property_id}`;
-  }
-  revalidatePath('/');
-}
-
 /* ── Alerts ─────────────────────────────────────────────────── */
 
 export type LoanAlert = {
@@ -230,56 +137,6 @@ export async function getAlerts(): Promise<LoanAlert[]> {
     const alert_level: 1 | 2 | 3     = d >= 15 ? 3  : d >= 10 ? 2  : 1;
     return { ...row, alert_level, threshold_day, days_overdue: d - threshold_day };
   });
-}
-
-/* ── Edit ───────────────────────────────────────────────────── */
-
-export async function updateBorrower(borrowerId: number, formData: FormData): Promise<{ ok: boolean; error?: string }> {
-  try {
-    await sql`
-      UPDATE borrowers SET
-        first_name            = ${str(formData, 'first_name')},
-        last_name             = ${str(formData, 'last_name')},
-        email                 = ${str(formData, 'email')},
-        phone                 = ${str(formData, 'phone')},
-        address               = ${str(formData, 'borrower_address')},
-        city                  = ${str(formData, 'borrower_city')},
-        state                 = ${str(formData, 'borrower_state')},
-        zip                   = ${str(formData, 'borrower_zip')},
-        dob                   = ${str(formData, 'dob')},
-        ssn                   = ${str(formData, 'ssn') || null},
-        coborrower_first_name = ${str(formData, 'coborrower_first_name') || null},
-        coborrower_last_name  = ${str(formData, 'coborrower_last_name')  || null}
-      WHERE id = ${borrowerId}
-    `;
-    revalidatePath('/');
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: String(err) };
-  }
-}
-
-export async function updateLoan(loanId: number, formData: FormData): Promise<{ ok: boolean; error?: string }> {
-  try {
-    await sql`
-      UPDATE loans SET
-        loan_amount      = ${num(formData, 'loan_amount')},
-        wired_amount     = ${num(formData, 'wired_amount')},
-        interest_rate    = ${num(formData, 'interest_rate')},
-        loan_term        = ${parseInt(str(formData, 'loan_term')) || 0},
-        loan_type        = ${str(formData, 'loan_type')},
-        origination_date = ${optDate(formData, 'origination_date')},
-        maturity_date    = ${optDate(formData, 'maturity_date')},
-        status           = ${str(formData, 'status') || 'application'},
-        notes            = ${str(formData, 'notes') || null}
-      WHERE id = ${loanId}
-    `;
-    revalidatePath('/');
-    revalidatePath(`/loans/${loanId}`);
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: String(err) };
-  }
 }
 
 /* ── Missing Interest Warnings ──────────────────────────────── */
@@ -400,12 +257,6 @@ export type Payment = {
   created_at: string;
 };
 
-/** Form value 'YYYY-MM' → first-of-month date for the interest_month column. */
-function interestMonthParam(formData: FormData): string | null {
-  const v = ((formData.get('interest_month') as string) ?? '').trim();
-  return /^\d{4}-\d{2}$/.test(v) ? `${v}-01` : null;
-}
-
 export async function getLoanById(id: number): Promise<LoanRecord | null> {
   const rows = await sql`
     SELECT
@@ -462,60 +313,313 @@ export async function getPayments(loanId: number): Promise<Payment[]> {
   });
 }
 
-export async function addPayment(formData: FormData): Promise<{ ok: boolean; error?: string }> {
+/* ── Mutations: permission check → (approval request | apply) → audit log ───────── */
+
+export type ActionResult = { ok: boolean; error?: string; pending?: boolean; message?: string };
+
+async function gate(perm: Perm) {
   try {
-    const loanId          = parseInt(formData.get('loan_id') as string);
-    const paymentDate     = formData.get('payment_date') as string;
-    const amountPaid      = parseFloat(formData.get('amount_paid') as string) || 0;
-    const principalAmount = parseFloat(formData.get('principal_amount') as string) || 0;
-    const interestAmount  = parseFloat(formData.get('interest_amount') as string) || 0;
-    const lateFee         = parseFloat(formData.get('late_fee') as string) || 0;
-    const notes           = ((formData.get('notes') as string) ?? '').trim();
-    const interestMonth   = interestMonthParam(formData);
-
-    await sql`
-      INSERT INTO payments (loan_id, payment_date, amount_paid, principal_amount, interest_amount, late_fee, interest_month, notes)
-      VALUES (${loanId}, ${paymentDate}, ${amountPaid}, ${principalAmount}, ${interestAmount}, ${lateFee}, ${interestMonth}, ${notes || null})
-    `;
-
-    revalidatePath(`/loans/${loanId}`);
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: String(err) };
+    return await requirePerm(perm);
+  } catch (e) {
+    if (e instanceof AuthzError) return { denied: e.message };
+    throw e;
   }
 }
 
-export async function updatePayment(paymentId: number, formData: FormData): Promise<{ ok: boolean; error?: string }> {
+function fail(err: unknown): ActionResult {
+  return { ok: false, error: err instanceof Error ? err.message : String(err) };
+}
+
+/** Pull the optional "reason for approval" out of the submitted fields. */
+function takeReason(f: Fields): string | null {
+  const r = f.approval_reason?.trim() || null;
+  delete f.approval_reason;
+  return r;
+}
+
+function pendingResult(id: number): ActionResult {
+  revalidatePath('/approvals');
+  return { ok: true, pending: true, message: `Sent for approval (request #${id}).` };
+}
+
+export async function addLoan(formData: FormData): Promise<ActionResult> {
   try {
-    const loanId          = parseInt(formData.get('loan_id') as string);
-    const paymentDate     = formData.get('payment_date') as string;
-    const amountPaid      = parseFloat(formData.get('amount_paid') as string) || 0;
-    const principalAmount = parseFloat(formData.get('principal_amount') as string) || 0;
-    const interestAmount  = parseFloat(formData.get('interest_amount') as string) || 0;
-    const lateFee         = parseFloat(formData.get('late_fee') as string) || 0;
-    const notes           = ((formData.get('notes') as string) ?? '').trim();
-    const interestMonth   = interestMonthParam(formData);
+    const g = await gate('loan.create');
+    if ('denied' in g) return { ok: false, error: g.denied };
+    const f = fdToFields(formData);
+    const reason = takeReason(f);
+    const who = `${f.first_name ?? ''} ${f.last_name ?? ''}`.trim();
+    const amount = parseFloat(f.loan_amount) || 0;
 
-    await sql`
-      UPDATE payments SET
-        payment_date     = ${paymentDate},
-        amount_paid      = ${amountPaid},
-        principal_amount = ${principalAmount},
-        interest_amount  = ${interestAmount},
-        late_fee         = ${lateFee},
-        interest_month   = ${interestMonth},
-        notes            = ${notes || null}
-      WHERE id = ${paymentId}
-    `;
+    if (g.mode === 'request') {
+      const id = await createApprovalRequest({
+        type: 'loan.create', requester: g.user, loanId: null, amount, reason,
+        summary: `New loan · ${who} · ${usd(amount)}`,
+        changes: [
+          { field: 'Borrower', before: '—', after: who || '—' },
+          { field: 'Property', before: '—', after: [f.property_address, f.property_city].filter(Boolean).join(', ') || '—' },
+          { field: 'Loan amount', before: '—', after: usd(amount) },
+          { field: 'Interest rate (%)', before: '—', after: f.interest_rate || '—' },
+          { field: 'Term (months)', before: '—', after: f.loan_term || '—' },
+        ],
+        payload: { kind: 'loan.create', fields: f },
+      });
+      return pendingResult(id);
+    }
 
-    revalidatePath(`/loans/${loanId}`);
+    const { loanId, loanNumber } = await createLoan(f);
+    await audit({
+      actor: g.user, action: 'loan.created', entityType: 'loan', entityId: loanId, loanId,
+      summary: `Created loan ${loanNumber} · ${who} · ${usd(amount)}`,
+    });
+    revalidatePath('/');
     return { ok: true };
   } catch (err) {
-    return { ok: false, error: String(err) };
+    return fail(err);
   }
 }
 
-export async function deletePayment(paymentId: number, loanId: number): Promise<void> {
-  await sql`DELETE FROM payments WHERE id = ${paymentId}`;
-  revalidatePath(`/loans/${loanId}`);
+export async function updateLoan(loanId: number, formData: FormData): Promise<ActionResult> {
+  try {
+    const g = await gate('loan.edit_terms');
+    if ('denied' in g) return { ok: false, error: g.denied };
+    const before = await getLoanTerms(loanId);
+    if (!before) return { ok: false, error: 'Loan not found.' };
+    const f = fdToFields(formData);
+    const reason = takeReason(f);
+    const changes = diff(before, f, LOAN_TERM_LABELS);
+    if (changes.length === 0) return { ok: true, message: 'No changes to save.' };
+
+    if (g.mode === 'request') {
+      const id = await createApprovalRequest({
+        type: 'loan.edit_terms', requester: g.user, loanId, reason, changes,
+        summary: `Terms change · ${before.loan_number}`,
+        payload: { kind: 'loan.edit_terms', loanId, fields: f },
+      });
+      return pendingResult(id);
+    }
+
+    await applyLoanTerms(loanId, f);
+    await audit({
+      actor: g.user, action: 'loan.terms_changed', entityType: 'loan', entityId: loanId, loanId,
+      summary: `Changed terms on ${before.loan_number}: ${changes.map(c => c.field).join(', ')}`,
+      details: { changes },
+    });
+    revalidatePath('/');
+    revalidatePath(`/loans/${loanId}`);
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function updateBorrower(borrowerId: number, formData: FormData): Promise<ActionResult> {
+  try {
+    const user = await requireAllow('loan.edit_borrower');
+    const before = await getBorrowerRow(borrowerId);
+    if (!before) return { ok: false, error: 'Borrower not found.' };
+    const f = fdToFields(formData);
+    takeReason(f);
+    const maskSsn = (v: unknown) => (v ? `•••-••-${String(v).slice(-4)}` : '');
+    const changes = diff({ ...before, ssn: maskSsn(before.ssn) }, { ...f, ssn: maskSsn(f.ssn) }, BORROWER_LABELS);
+    if (changes.length === 0) return { ok: true, message: 'No changes to save.' };
+
+    await applyBorrower(borrowerId, f);
+    const [loan] = await sql`SELECT id FROM loans WHERE borrower_id = ${borrowerId} LIMIT 1`;
+    await audit({
+      actor: user, action: 'borrower.updated', entityType: 'borrower', entityId: borrowerId, loanId: (loan?.id as number) ?? null,
+      summary: `Updated borrower ${f.first_name ?? ''} ${f.last_name ?? ''}: ${changes.map(c => c.field).join(', ')}`,
+      details: { changes },
+    });
+    revalidatePath('/');
+    if (loan) revalidatePath(`/loans/${loan.id}`);
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function updateLoanStatus(id: number, status: string, reason?: string): Promise<ActionResult> {
+  try {
+    const g = await gate('loan.status');
+    if ('denied' in g) return { ok: false, error: g.denied };
+    const before = await getLoanTerms(id);
+    if (!before) return { ok: false, error: 'Loan not found.' };
+    if (before.status === status) return { ok: true };
+    const changes = [{ field: 'Status', before: String(before.status), after: status }];
+
+    if (g.mode === 'request') {
+      const reqId = await createApprovalRequest({
+        type: 'loan.status', requester: g.user, loanId: id, reason, changes,
+        summary: `Status change · ${before.loan_number} · ${before.status} → ${status}`,
+        payload: { kind: 'loan.status', loanId: id, status },
+      });
+      return pendingResult(reqId);
+    }
+
+    await setLoanStatus(id, status);
+    await audit({
+      actor: g.user, action: 'loan.status_changed', entityType: 'loan', entityId: id, loanId: id,
+      summary: `${before.loan_number}: status ${before.status} → ${status}`, details: { changes },
+    });
+    revalidatePath('/');
+    revalidatePath(`/loans/${id}`);
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function deleteLoan(id: number): Promise<ActionResult> {
+  try {
+    const user = await requireAllow('loan.delete');
+    const label = await getLoanLabel(id);
+    const terms = await getLoanTerms(id);
+    await removeLoan(id);
+    await audit({
+      actor: user, action: 'loan.deleted', entityType: 'loan', entityId: id, loanId: id,
+      summary: `Deleted loan ${label?.loan_number ?? id} · ${label?.borrower ?? ''}`,
+      details: { snapshot: terms },
+    });
+    revalidatePath('/');
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function addPayment(formData: FormData): Promise<ActionResult> {
+  try {
+    const g = await gate('payment.record');
+    if ('denied' in g) return { ok: false, error: g.denied };
+    const f = fdToFields(formData);
+    const reason = takeReason(f);
+    const waived = parseFloat(f.late_fee_waived ?? '') || 0;
+    delete f.late_fee_waived;
+    const loanId = parseInt(f.loan_id);
+    const label = await getLoanLabel(loanId);
+    if (!label) return { ok: false, error: 'Loan not found.' };
+    const amount = parseFloat(f.amount_paid) || 0;
+    const what = `${usd(amount)} on ${f.payment_date}${f.interest_month ? ` · interest for ${f.interest_month}` : ''}`;
+
+    if (g.mode === 'request') {
+      const id = await createApprovalRequest({
+        type: 'payment.record', requester: g.user, loanId, amount, reason,
+        summary: `Payment ${usd(amount)} · ${label.loan_number}`,
+        changes: [
+          { field: 'Payment date', before: '—', after: f.payment_date || '—' },
+          { field: 'Amount paid', before: '—', after: usd(amount) },
+          { field: 'Interest / principal', before: '—', after: `${usd(parseFloat(f.interest_amount) || 0)} / ${usd(parseFloat(f.principal_amount) || 0)}` },
+          ...(waived > 0 ? [{ field: 'Late fee', before: usd(waived), after: '$0.00 (waived)' }] : []),
+        ],
+        payload: { kind: 'payment.record', fields: f, waivedFee: waived },
+      });
+      return pendingResult(id);
+    }
+
+    const waiveMode = waived > 0 ? modeFor(g.user.role, 'payment.waive_fee') : 'deny';
+    if (waived > 0 && waiveMode === 'allow') {
+      f.late_fee = '0';
+      const note = `Late fee waived (${usd(waived)})`;
+      f.notes = f.notes?.trim() ? `${f.notes.trim()} · ${note}` : note;
+    } else if (waived > 0) {
+      f.late_fee = String(waived); // the fee stands until the waiver is approved
+    }
+
+    const paymentId = await insertPayment(f);
+    await audit({
+      actor: g.user, action: 'payment.recorded', entityType: 'payment', entityId: paymentId, loanId,
+      summary: `Recorded payment ${what} · ${label.loan_number}${waived > 0 && waiveMode === 'allow' ? ` · late fee ${usd(waived)} waived` : ''}`,
+    });
+
+    let result: ActionResult = { ok: true };
+    if (waived > 0 && waiveMode !== 'allow') {
+      const id = await createApprovalRequest({
+        type: 'payment.waive_fee', requester: g.user, loanId, amount: waived, reason,
+        summary: `Waive ${usd(waived)} late fee · ${label.loan_number}`,
+        changes: [{ field: 'Late fee', before: usd(waived), after: '$0.00 (waived)' }],
+        payload: { kind: 'payment.waive_fee', paymentId, amount: waived },
+      });
+      revalidatePath('/approvals');
+      result = { ok: true, pending: true, message: `Payment recorded. The late fee waiver was sent for approval (request #${id}).` };
+    }
+    revalidatePath(`/loans/${loanId}`);
+    revalidatePath('/');
+    return result;
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function updatePayment(paymentId: number, formData: FormData): Promise<ActionResult> {
+  try {
+    const g = await gate('payment.edit');
+    if ('denied' in g) return { ok: false, error: g.denied };
+    const before = await getPaymentRow(paymentId);
+    if (!before) return { ok: false, error: 'Payment not found.' };
+    const f = fdToFields(formData);
+    const reason = takeReason(f);
+    delete f.loan_id;
+    const changes = diff(before, f, PAYMENT_LABELS);
+    if (changes.length === 0) return { ok: true, message: 'No changes to save.' };
+    const loanId = before.loan_id as number;
+
+    if (g.mode === 'request') {
+      const id = await createApprovalRequest({
+        type: 'payment.edit', requester: g.user, loanId, reason, changes,
+        amount: before.amount_paid as number,
+        summary: `Edit payment of ${before.payment_date} · ${before.loan_number}`,
+        payload: { kind: 'payment.edit', paymentId, fields: f },
+      });
+      return pendingResult(id);
+    }
+
+    await applyPaymentEdit(paymentId, f);
+    await audit({
+      actor: g.user, action: 'payment.edited', entityType: 'payment', entityId: paymentId, loanId,
+      summary: `Edited payment of ${before.payment_date} · ${before.loan_number}: ${changes.map(c => c.field).join(', ')}`,
+      details: { changes },
+    });
+    revalidatePath(`/loans/${loanId}`);
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function deletePayment(paymentId: number, loanId: number, reason?: string): Promise<ActionResult> {
+  try {
+    const g = await gate('payment.delete');
+    if ('denied' in g) return { ok: false, error: g.denied };
+    const before = await getPaymentRow(paymentId);
+    if (!before) return { ok: false, error: 'Payment not found.' };
+    const desc = `${usd(before.amount_paid as number)} on ${before.payment_date} · ${before.loan_number}`;
+
+    if (g.mode === 'request') {
+      const id = await createApprovalRequest({
+        type: 'payment.delete', requester: g.user, loanId: before.loan_id as number, reason,
+        amount: before.amount_paid as number,
+        summary: `Reverse payment ${desc}`,
+        changes: [{ field: `Payment ${before.payment_date}`, before: `Posted ${usd(before.amount_paid as number)}`, after: 'Deleted' }],
+        payload: { kind: 'payment.delete', paymentId },
+      });
+      return pendingResult(id);
+    }
+
+    await removePayment(paymentId);
+    await audit({
+      actor: g.user, action: 'payment.deleted', entityType: 'payment', entityId: paymentId, loanId: before.loan_id as number,
+      summary: `Deleted payment ${desc}`, details: { snapshot: before },
+    });
+    revalidatePath(`/loans/${loanId}`);
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/* ── Audit reads ────────────────────────────────────────────── */
+
+export async function getLoanAuditTrail(loanId: number): Promise<AuditEntry[]> {
+  return getAuditLog({ loanId, limit: 50 });
 }

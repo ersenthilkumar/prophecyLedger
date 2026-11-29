@@ -4,6 +4,7 @@ import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { PageHeader } from '@/app/components/AppShell';
+import { usePermissions } from '@/app/components/PermissionsContext';
 import { importStatement, type ImportResult, type StatementUpload } from '@/app/actions/import';
 
 function fmt(dateStr: string | null) {
@@ -22,6 +23,7 @@ export default function SettingsView({
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [result, setResult] = useState<ImportResult | null>(null);
+  const canImport = usePermissions().can('bank.manage');
 
   function handleSubmit(formData: FormData) {
     setResult(null);
@@ -59,17 +61,18 @@ export default function SettingsView({
                 name="file"
                 accept=".csv,.tsv,.txt"
                 required
-                disabled={pending}
+                disabled={pending || !canImport}
                 className="text-sm text-slate-600 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-sm file:font-bold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100 cursor-pointer disabled:opacity-60"
               />
               <button
                 type="submit"
-                disabled={pending}
+                disabled={pending || !canImport}
                 className="bg-[#1D4ED8] hover:bg-[#1E3A8A] disabled:opacity-60 active:scale-[0.98] transition-all text-white font-bold text-sm px-5 py-2.5 rounded-xl shadow-sm"
               >
                 {pending ? 'Importing…' : 'Import'}
               </button>
             </form>
+            {!canImport && <p className="text-xs text-slate-500">Your role can’t import statements. Ask a servicer, credit officer or administrator.</p>}
 
             {result && (result.ok ? (
               <div className="px-4 py-3 rounded-xl bg-emerald-50 border border-emerald-100 text-xs text-emerald-700">

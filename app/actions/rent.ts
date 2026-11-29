@@ -2,6 +2,8 @@
 
 import { sql } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
+import { requireAllow } from '@/lib/authz';
+import { audit } from '@/lib/audit';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -155,7 +157,8 @@ export async function addRentUnit(
   formData: FormData,
 ): Promise<{ ok: boolean; error?: string }> {
   try {
-    await sql`
+    const user = await requireAllow('rent.manage');
+    const [unit] = await sql`
       INSERT INTO rent_units (
         address, city, state, zip, unit_number, property_type,
         tenant_first_name, tenant_last_name, tenant_email, tenant_phone,
@@ -179,7 +182,10 @@ export async function addRentUnit(
         ${str(formData, 'status') || 'active'},
         ${optStr(formData, 'notes')}
       )
+      RETURNING id
     `;
+    await audit({ actor: user, action: 'rent.unit_added', entityType: 'rent_unit', entityId: unit.id as number,
+      summary: `Added rent property ${str(formData, 'address')}${optStr(formData, 'unit_number') ? ' · ' + str(formData, 'unit_number') : ''}` });
     revalidatePath('/rent');
     return { ok: true };
   } catch (e) {
@@ -192,6 +198,7 @@ export async function updateRentUnit(
   formData: FormData,
 ): Promise<{ ok: boolean; error?: string }> {
   try {
+    const user = await requireAllow('rent.manage');
     await sql`
       UPDATE rent_units SET
         address            = ${str(formData, 'address')},
@@ -212,6 +219,8 @@ export async function updateRentUnit(
         notes              = ${optStr(formData, 'notes')}
       WHERE id = ${id}
     `;
+    await audit({ actor: user, action: 'rent.unit_updated', entityType: 'rent_unit', entityId: id,
+      summary: `Updated rent property ${str(formData, 'address')}` });
     revalidatePath('/rent');
     return { ok: true };
   } catch (e) {
@@ -263,6 +272,7 @@ export async function extendLease(
   if (newRent <= 0)         return { ok: false, error: 'Monthly rent must be greater than 0.' };
 
   try {
+    const user = await requireAllow('rent.manage');
     await sql.transaction([
       sql`
         INSERT INTO rent_leases (unit_id, lease_start, lease_end, monthly_rent, tenant_first_name, tenant_last_name, notes)
@@ -278,6 +288,8 @@ export async function extendLease(
         WHERE id = ${unitId}
       `,
     ]);
+    await audit({ actor: user, action: 'rent.lease_extended', entityType: 'rent_unit', entityId: unitId,
+      summary: `Extended lease: ${newStart} → ${newEnd} at $${newRent.toFixed(2)}/mo`, details: { notes } });
     revalidatePath('/rent');
     return { ok: true };
   } catch (e) {
@@ -292,7 +304,10 @@ export async function extendLease(
 }
 
 export async function deleteRentUnit(id: number): Promise<void> {
-  await sql`DELETE FROM rent_units WHERE id = ${id}`;
+  const user = await requireAllow('rent.manage');
+  const [unit] = await sql`DELETE FROM rent_units WHERE id = ${id} RETURNING address, unit_number`;
+  if (unit) await audit({ actor: user, action: 'rent.unit_deleted', entityType: 'rent_unit', entityId: id,
+    summary: `Deleted rent property ${unit.address}${unit.unit_number ? ' · ' + unit.unit_number : ''}` });
   revalidatePath('/rent');
 }
 
@@ -302,6 +317,7 @@ export async function addRentPayment(
   formData: FormData,
 ): Promise<{ ok: boolean; error?: string }> {
   try {
+    const user = await requireAllow('rent.manage');
     await sql`
       INSERT INTO rent_payments (unit_id, payment_date, amount_paid, period_month, late_fee, notes)
       VALUES (
@@ -313,6 +329,8 @@ export async function addRentPayment(
         ${optStr(formData, 'notes')}
       )
     `;
+    await audit({ actor: user, action: 'rent.payment_recorded', entityType: 'rent_unit', entityId: str(formData, 'unit_id'),
+      summary: `Recorded rent $${num(formData, 'amount_paid').toFixed(2)} for ${str(formData, 'period_month')}` });
     revalidatePath('/rent');
     return { ok: true };
   } catch (e) {
@@ -325,6 +343,7 @@ export async function updateRentPayment(
   formData: FormData,
 ): Promise<{ ok: boolean; error?: string }> {
   try {
+    const user = await requireAllow('rent.manage');
     await sql`
       UPDATE rent_payments SET
         payment_date = ${str(formData, 'payment_date')},
@@ -334,6 +353,8 @@ export async function updateRentPayment(
         notes        = ${optStr(formData, 'notes')}
       WHERE id = ${id}
     `;
+    await audit({ actor: user, action: 'rent.payment_edited', entityType: 'rent_payment', entityId: id,
+      summary: `Edited rent payment for ${str(formData, 'period_month')}: $${num(formData, 'amount_paid').toFixed(2)}` });
     revalidatePath('/rent');
     return { ok: true };
   } catch (e) {
@@ -342,7 +363,9 @@ export async function updateRentPayment(
 }
 
 export async function deleteRentPayment(id: number, unitId: number): Promise<void> {
-  await sql`DELETE FROM rent_payments WHERE id = ${id}`;
+  const user = await requireAllow('rent.manage');
+  const [p] = await sql`DELETE FROM rent_payments WHERE id = ${id} RETURNING amount_paid::float AS amount, period_month`;
+  if (p) await audit({ actor: user, action: 'rent.payment_deleted', entityType: 'rent_unit', entityId: unitId,
+    summary: `Deleted rent payment $${(p.amount as number).toFixed(2)} for ${p.period_month}` });
   revalidatePath('/rent');
-  revalidatePath(`/rent`);
 }

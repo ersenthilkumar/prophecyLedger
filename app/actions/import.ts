@@ -6,6 +6,8 @@ import { sql } from '@/lib/db';
 import { parseChaseTsv } from '@/lib/parsers/chase-tsv';
 import { matchDeposit, type ActiveLoan } from '@/lib/matching';
 import { interestOwed, monthKey, type LoanTerms, type PaymentLike } from '@/lib/interest';
+import { AuthzError, requireAllow } from '@/lib/authz';
+import { audit } from '@/lib/audit';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -41,6 +43,9 @@ export type ImportResult =
 // ─── Import ───────────────────────────────────────────────────────────────────
 
 export async function importStatement(formData: FormData): Promise<ImportResult> {
+  let user;
+  try { user = await requireAllow('bank.manage'); }
+  catch (e) { if (e instanceof AuthzError) return { ok: false, error: e.message }; throw e; }
   const file = formData.get('file') as File | null;
   if (!file || file.size === 0) return { ok: false, error: 'No file uploaded.' };
 
@@ -103,6 +108,10 @@ export async function importStatement(formData: FormData): Promise<ImportResult>
       (${file.name}, ${fileHash}, ${txns.length}, ${imported}, ${matched})
   `;
 
+  await audit({
+    actor: user, action: 'bank.statement_imported', entityType: 'statement', entityId: fileHash.slice(0, 12),
+    summary: `Imported statement ${file.name}: ${txns.length} transactions, ${imported} deposits, ${matched} matched`,
+  });
   revalidatePath('/settings');
   revalidatePath('/suggestions');
   return { ok: true, parsed: txns.length, imported, matched };
@@ -192,9 +201,12 @@ export async function getPendingSuggestionsCount(): Promise<number> {
 }
 
 export async function confirmSuggestion(id: number): Promise<{ ok: boolean; error?: string }> {
-  const rows = await sql`SELECT * FROM suggested_payments WHERE id = ${id} LIMIT 1`;
+  let user;
+  try { user = await requireAllow('bank.manage'); }
+  catch (e) { if (e instanceof AuthzError) return { ok: false, error: e.message }; throw e; }
+  const rows = await sql`SELECT * FROM suggested_payments WHERE id = ${id} AND status = 'pending' LIMIT 1`;
   const s = rows[0];
-  if (!s) return { ok: false, error: 'Suggestion not found.' };
+  if (!s) return { ok: false, error: 'Suggestion not found or already handled.' };
   if (!s.loan_id) return { ok: false, error: 'No loan matched — assign a loan first.' };
 
   const txnDate = String(s.transaction_date).slice(0, 10);
@@ -240,13 +252,28 @@ export async function confirmSuggestion(id: number): Promise<{ ok: boolean; erro
     WHERE id = ${id}
   `;
 
+  await audit({
+    actor: user, action: 'payment.recorded', entityType: 'payment', entityId: paymentId, loanId,
+    summary: `Recorded payment $${amount.toFixed(2)} on ${txnDate} from bank statement (interest $${interest.toFixed(2)})`,
+    details: { suggested_payment_id: id, memo: s.memo ?? null },
+  });
   revalidatePath('/suggestions');
   revalidatePath(`/loans/${s.loan_id as number}`);
   return { ok: true };
 }
 
 export async function dismissSuggestion(id: number): Promise<void> {
-  await sql`UPDATE suggested_payments SET status = 'dismissed' WHERE id = ${id}`;
+  const user = await requireAllow('bank.manage');
+  const [row] = await sql`
+    UPDATE suggested_payments SET status = 'dismissed' WHERE id = ${id} AND status = 'pending'
+    RETURNING amount::float AS amount, TO_CHAR(transaction_date, 'YYYY-MM-DD') AS d, memo
+  `;
+  if (row) {
+    await audit({
+      actor: user, action: 'bank.deposit_dismissed', entityType: 'suggested_payment', entityId: id,
+      summary: `Dismissed bank deposit $${(row.amount as number).toFixed(2)} on ${row.d}${row.memo ? ` (${row.memo})` : ''}`,
+    });
+  }
   revalidatePath('/suggestions');
 }
 
@@ -254,6 +281,8 @@ export async function assignAndConfirm(
   id: number,
   loanId: number,
 ): Promise<{ ok: boolean; error?: string }> {
-  await sql`UPDATE suggested_payments SET loan_id = ${loanId} WHERE id = ${id}`;
+  try { await requireAllow('bank.manage'); }
+  catch (e) { if (e instanceof AuthzError) return { ok: false, error: e.message }; throw e; }
+  await sql`UPDATE suggested_payments SET loan_id = ${loanId} WHERE id = ${id} AND status = 'pending'`;
   return confirmSuggestion(id);
 }

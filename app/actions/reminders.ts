@@ -1,16 +1,13 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { auth } from '@/auth';
+import { requireAllow } from '@/lib/authz';
+import { audit } from '@/lib/audit';
 import {
   getReminderCandidates, renderInterestReminder, sendInterestReminder, type SendResult,
 } from '@/lib/reminders';
 
-async function requireUser() {
-  const session = await auth();
-  if (!session?.user) throw new Error('Not signed in.');
-  return session.user;
-}
+const requireUser = () => requireAllow('reminders.send');
 
 export async function previewReminder(loanId: number, note?: string): Promise<{ subject: string; html: string } | null> {
   await requireUser();
@@ -41,6 +38,14 @@ export async function sendReminders(
       trigger: 'manual', sentBy: user.email ?? user.name ?? null, note: opts.note, testTo: opts.testTo,
     }));
   }
-  if (!opts.testTo) revalidatePath('/reminders');
+  if (!opts.testTo) {
+    const sent = results.filter(r => r.ok).length;
+    await audit({
+      actor: user, action: 'reminders.sent', entityType: 'reminder',
+      summary: `Sent ${sent} interest reminder${sent !== 1 ? 's' : ''}${results.length > sent ? ` (${results.length - sent} failed)` : ''}`,
+      details: { results },
+    });
+    revalidatePath('/reminders');
+  }
   return results;
 }

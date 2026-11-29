@@ -7,7 +7,8 @@ import { addLoan, updateLoanStatus, deleteLoan, updateBorrower, updateLoan } fro
 import { PageHeader } from './AppShell';
 import PortfolioOverview from './PortfolioOverview';
 import type { PortfolioAnalytics } from '@/lib/portfolio';
-import type { LoanRecord, LoanAlert } from '../actions';
+import type { LoanRecord, LoanAlert, ActionResult } from '../actions';
+import { usePermissions } from './PermissionsContext';
 import { expectedInterest, todayYMD } from '@/lib/interest';
 import { SortableHeader, sortRows, useSort } from './SortableHeader';
 
@@ -110,6 +111,19 @@ export default function LoanTracker({ initialLoans, alerts, analytics }: { initi
   });
 
 
+  const { can, needsApproval, mode } = usePermissions();
+  const canEditBorrower = can('loan.edit_borrower');
+  const canEditTerms    = can('loan.edit_terms');
+  const [banner, setBanner] = useState<{ kind: 'info' | 'pending' | 'error'; text: string } | null>(null);
+
+  /** Show the outcome of an action above the page content. */
+  function showResult(res: ActionResult, fallbackError: string) {
+    if (!res.ok) setBanner({ kind: 'error', text: res.error ?? fallbackError });
+    else if (res.pending) setBanner({ kind: 'pending', text: res.message ?? 'Sent for approval.' });
+    else if (res.message) setBanner({ kind: 'info', text: res.message });
+    else setBanner(null);
+  }
+
   function closeAdd() {
     setShowAdd(false); setStep(1); setFormError(''); formRef.current?.reset();
   }
@@ -121,7 +135,7 @@ export default function LoanTracker({ initialLoans, alerts, analytics }: { initi
     const fd = new FormData(formRef.current);
     startTransition(async () => {
       const res = await addLoan(fd);
-      if (res.ok) { closeAdd(); router.refresh(); }
+      if (res.ok) { closeAdd(); showResult(res, ''); router.refresh(); }
       else setFormError(res.error ?? 'Failed to save loan.');
     });
   }
@@ -152,8 +166,20 @@ export default function LoanTracker({ initialLoans, alerts, analytics }: { initi
               eyebrow="Portfolio"
               title="Portfolio overview"
               subtitle="Active loans · interest on actual/365"
-              actions={<button type="button" onClick={() => setShowAdd(true)} className={BTN_PRIMARY}><IPlus /> New loan</button>}
+              actions={can('loan.create')
+                ? <button type="button" onClick={() => setShowAdd(true)} className={BTN_PRIMARY}><IPlus /> New loan</button>
+                : undefined}
             />
+          )}
+          {banner && view !== 'add' && (
+            <div role="status" className={`mt-5 flex items-start justify-between gap-3 rounded-xl px-4 py-3 text-sm font-medium border ${
+              banner.kind === 'error' ? 'bg-red-50 border-red-200 text-red-700'
+                : banner.kind === 'pending' ? 'bg-amber-50 border-amber-200 text-amber-900'
+                : 'bg-blue-50 border-blue-200 text-blue-900'
+            }`}>
+              <span>{banner.text}</span>
+              <button type="button" onClick={() => setBanner(null)} aria-label="Dismiss" className="shrink-0 opacity-60 hover:opacity-100">✕</button>
+            </div>
           )}
         </div>
       </div>
@@ -256,6 +282,9 @@ export default function LoanTracker({ initialLoans, alerts, analytics }: { initi
                     <textarea name="notes" rows={3} placeholder="Optional loan notes…"
                       className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-slate-700 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent resize-none transition shadow-sm" />
                   </div>
+                  {needsApproval('loan.create') && (
+                    <ApprovalReason notice="New loans you create are sent for approval before they are added to the portfolio." />
+                  )}
                 </div>
                 {formError && <div className="p-3 rounded-xl bg-red-50 border border-red-100 text-red-500 text-xs">{formError}</div>}
               </div>
@@ -307,8 +336,9 @@ export default function LoanTracker({ initialLoans, alerts, analytics }: { initi
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
+                    {(canEditBorrower || canEditTerms) && (
                     <button
-                      onClick={() => { setEditTab('borrower'); setShowEdit(true); }}
+                      onClick={() => { setEditTab(canEditBorrower ? 'borrower' : 'loan'); setEditError(''); setShowEdit(true); }}
                       className="flex items-center gap-1.5 border border-white/20 hover:border-indigo-300 hover:bg-white/10 transition-colors text-indigo-200 hover:text-white text-xs font-bold px-4 py-2 rounded-xl"
                     >
                       <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -316,12 +346,16 @@ export default function LoanTracker({ initialLoans, alerts, analytics }: { initi
                       </svg>
                       Edit
                     </button>
+                    )}
+                    {mode('loan.delete') === 'allow' && (
                     <button disabled={isPending}
                       onClick={() => {
                         if (!confirm('Delete this loan record? This cannot be undone.')) return;
                         startTransition(async () => {
-                          await deleteLoan(selectedLoan.id);
-                          setSelectedLoan(null); router.refresh();
+                          const res = await deleteLoan(selectedLoan.id);
+                          showResult(res, 'Failed to delete loan.');
+                          if (res.ok) setSelectedLoan(null);
+                          router.refresh();
                         });
                       }}
                       className="flex items-center gap-1.5 border border-white/10 hover:border-red-400/50 hover:bg-red-500/10 transition-colors text-indigo-300/50 hover:text-red-400 text-xs font-bold px-4 py-2 rounded-xl disabled:opacity-50"
@@ -331,6 +365,7 @@ export default function LoanTracker({ initialLoans, alerts, analytics }: { initi
                       </svg>
                       Delete
                     </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -383,6 +418,7 @@ export default function LoanTracker({ initialLoans, alerts, analytics }: { initi
                 </div>
 
                 {/* Status update */}
+                {can('loan.status') && (
                 <div className="pt-4 border-t border-slate-100">
                   <p className="text-[10.5px] font-bold text-slate-400 uppercase tracking-[0.1em] mb-3">Update Status</p>
                   <div className="flex flex-wrap gap-2">
@@ -391,10 +427,19 @@ export default function LoanTracker({ initialLoans, alerts, analytics }: { initi
                       const active = selectedLoan.status === s;
                       return (
                         <button key={s} disabled={isPending}
-                          onClick={() => startTransition(async () => {
-                            await updateLoanStatus(selectedLoan.id, s);
-                            setSelectedLoan(null); router.refresh();
-                          })}
+                          onClick={() => {
+                            let reason: string | undefined;
+                            if (needsApproval('loan.status') && s !== selectedLoan.status) {
+                              const r = window.prompt(`Reason for changing status to ${c.label} (sent to an approver):`);
+                              if (r === null) return;
+                              reason = r;
+                            }
+                            startTransition(async () => {
+                              const res = await updateLoanStatus(selectedLoan.id, s, reason);
+                              showResult(res, 'Failed to update status.');
+                              setSelectedLoan(null); router.refresh();
+                            });
+                          }}
                           className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold border transition-all duration-150 disabled:opacity-50 ${
                             active ? `${c.bg} ${c.text} border-transparent ring-1 ring-current` : 'border-slate-200 text-slate-500 hover:border-slate-300 hover:bg-slate-50'
                           }`}
@@ -406,6 +451,7 @@ export default function LoanTracker({ initialLoans, alerts, analytics }: { initi
                     })}
                   </div>
                 </div>
+                )}
 
                 {/* View Ledger link */}
                 <div className="pt-2 flex justify-end">
@@ -574,7 +620,7 @@ export default function LoanTracker({ initialLoans, alerts, analytics }: { initi
                 className="w-8 h-8 flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors text-lg">✕</button>
             </div>
             <div className="px-6 pt-4 flex gap-1 shrink-0">
-              {(['borrower', 'loan'] as const).map(tab => (
+              {(['borrower', 'loan'] as const).filter(tab => tab === 'borrower' ? canEditBorrower : canEditTerms).map(tab => (
                 <button key={tab} type="button" onClick={() => { setEditTab(tab); setEditError(''); }}
                   className={`px-4 py-2 rounded-lg text-xs font-bold transition-colors ${editTab === tab ? 'bg-indigo-600 text-white' : 'text-slate-500 hover:bg-slate-100'}`}>
                   {tab === 'borrower' ? 'Borrower Details' : 'Loan Details'}
@@ -590,7 +636,7 @@ export default function LoanTracker({ initialLoans, alerts, analytics }: { initi
                   const res = editTab === 'borrower'
                     ? await updateBorrower(selectedLoan.borrower_id, fd)
                     : await updateLoan(selectedLoan.id, fd);
-                  if (res.ok) { setShowEdit(false); setSelectedLoan(null); router.refresh(); }
+                  if (res.ok) { setShowEdit(false); setSelectedLoan(null); showResult(res, ''); router.refresh(); }
                   else setEditError(res.error ?? 'Failed to save.');
                 });
               }}
@@ -651,9 +697,12 @@ export default function LoanTracker({ initialLoans, alerts, analytics }: { initi
                       <textarea name="notes" rows={3} defaultValue={selectedLoan.notes ?? ''} placeholder="Optional loan notes…"
                         className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-slate-700 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent resize-none transition shadow-sm" />
                     </div>
+                    {needsApproval('loan.edit_terms') && (
+                      <ApprovalReason notice="Changes to loan terms will be sent for approval before they take effect." />
+                    )}
                   </>
                 )}
-                {editError && <div className="p-3 rounded-xl bg-red-50 border border-red-100 text-red-500 text-xs">{editError}</div>}
+                {editError &&<div className="p-3 rounded-xl bg-red-50 border border-red-100 text-red-500 text-xs">{editError}</div>}
               </div>
               <div className="flex justify-between items-center px-6 py-4 border-t border-slate-100 bg-slate-50/50 rounded-b-2xl shrink-0">
                 <button type="button" onClick={() => setShowEdit(false)} className="text-sm text-slate-500 hover:text-slate-800 font-semibold transition-colors">Cancel</button>
@@ -752,6 +801,20 @@ function AlertsPanel({ alerts }: { alerts: LoanAlert[] }) {
 
 function ordinal(n: number): string {
   return n === 1 ? 'st' : n === 2 ? 'nd' : n === 3 ? 'rd' : 'th';
+}
+
+/** Amber notice plus the optional "reason for approval" field (submitted as approval_reason). */
+function ApprovalReason({ notice }: { notice: string }) {
+  return (
+    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 space-y-2">
+      <p className="text-xs font-semibold text-amber-900">{notice}</p>
+      <label className="block">
+        <span className="block text-xs font-bold text-amber-900 mb-1">Reason for approval</span>
+        <textarea name="approval_reason" rows={2} placeholder="Explain why, for the approver"
+          className="w-full border border-amber-200 bg-white rounded-lg px-3 py-2 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-400 resize-none" />
+      </label>
+    </div>
+  );
 }
 
 function DR({ label, value }: { label: string; value: string }) {
