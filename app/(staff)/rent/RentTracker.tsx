@@ -2,14 +2,12 @@
 
 import { useState, useTransition, useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import Link from 'next/link';
 import {
   addRentUnit, updateRentUnit, deleteRentUnit,
   addRentPayment, updateRentPayment, deleteRentPayment,
   getRentPayments, getLeaseHistory, extendLease,
 } from '@/app/actions/rent';
-import { signOutAction } from '@/app/actions/auth';
-import { LogoMark } from '@/app/components/Logo';
+import { PageHeader } from '@/app/components/AppShell';
 import type { RentUnit, RentPayment, RentAlert, RentLease } from '@/app/actions/rent';
 import { SortableHeader, sortRows, useSort } from '@/app/components/SortableHeader';
 
@@ -184,21 +182,15 @@ const IPlus = () => (
     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 4v16m8-8H4" />
   </svg>
 );
-const IHome = () => (
-  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
-  </svg>
-);
 
 // ─── Main component ───────────────────────────────────────────────────────────
 
 export default function RentTracker({
-  initialUnits, alerts, collectedThisMonth, userName,
+  initialUnits, alerts, collectedThisMonth,
 }: {
   initialUnits: RentUnit[];
   alerts: RentAlert[];
   collectedThisMonth: number;
-  userName: string;
 }) {
   const router = useRouter();
 
@@ -367,73 +359,17 @@ export default function RentTracker({
   // ── Render ─────────────────────────────────────────────────────────────────
 
   return (
-    <div className="min-h-screen bg-[#F2F5FB]">
-
-      {/* ── Header ─────────────────────────────────────────── */}
-      <header className="bg-gradient-to-r from-[#080F2A] via-[#0D1D5C] to-[#080F2A] shadow-xl border-b border-white/5">
-        <div className="max-w-7xl mx-auto px-6 py-5 flex items-center justify-between">
-          <div className="flex items-center gap-4 min-w-0">
-            <Link href="/" className="flex items-center gap-3.5 group shrink-0">
-              <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-blue-400 to-indigo-600 flex items-center justify-center text-white shadow-lg shadow-indigo-900/40">
-                <LogoMark className="w-6 h-6" />
-              </div>
-              <div className="hidden sm:block">
-                <h1 className="text-white font-bold text-[17px] leading-none tracking-tight group-hover:text-indigo-200 transition-colors">Prophecy Capital</h1>
-                <p className="text-indigo-300/50 text-[10px] mt-1 tracking-[0.15em] font-medium">PROPHECYLEDGER · RENT INCOME</p>
-              </div>
-            </Link>
-            {view === 'detail' && selectedUnit && (
-              <>
-                <span className="text-indigo-300/20 text-lg hidden sm:inline">/</span>
-                <div className="hidden sm:block min-w-0">
-                  <p className="text-white font-bold text-[15px] leading-none truncate">{selectedUnit.address}{selectedUnit.unit_number ? ` · ${selectedUnit.unit_number}` : ''}</p>
-                  <p className="text-indigo-300/50 text-[10px] mt-0.5 font-medium">{selectedUnit.tenant_first_name ? `${selectedUnit.tenant_first_name} ${selectedUnit.tenant_last_name}` : 'Vacant'}</p>
-                </div>
-              </>
-            )}
-          </div>
-
-          {view === 'add' ? (
-            <button onClick={closeAdd} className="flex items-center gap-1.5 text-indigo-300/60 hover:text-indigo-200 transition-colors text-sm font-medium px-3 py-2 rounded-xl hover:bg-white/5">
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
-              <span className="hidden sm:inline">Cancel</span>
-            </button>
-          ) : view === 'detail' ? (
-            <button onClick={() => { setSelectedId(null); setPayments([]); setLeases([]); }} className="flex items-center gap-1.5 text-indigo-300/60 hover:text-indigo-200 transition-colors text-sm font-medium px-3 py-2 rounded-xl hover:bg-white/5">
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" /></svg>
-              <span className="hidden sm:inline">Back to Properties</span>
-            </button>
-          ) : (
-            <div className="flex items-center gap-2 sm:gap-3">
-              <Link href="/" className="flex items-center gap-1.5 text-indigo-300/60 hover:text-indigo-200 transition-colors text-sm font-medium px-3 py-2 rounded-xl hover:bg-white/5">
-                <IHome /><span className="hidden sm:inline">Loans</span>
-              </Link>
-              <Link href="/payments" className="flex items-center gap-1.5 text-indigo-300/60 hover:text-indigo-200 transition-colors text-sm font-medium px-3 py-2 rounded-xl hover:bg-white/5">
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" /></svg>
-                <span className="hidden sm:inline">Payments</span>
-              </Link>
-              <button
-                onClick={() => setShowAdd(true)}
-                className="flex items-center gap-2 bg-indigo-500 hover:bg-indigo-400 active:scale-95 transition-all duration-150 text-white text-sm font-bold px-3 sm:px-4 py-2.5 rounded-xl shadow-lg shadow-indigo-900/30"
-              >
-                <IPlus /><span className="hidden sm:inline">Add Property</span>
-              </button>
-              <form action={signOutAction}>
-                <button type="submit" className="text-indigo-300/50 hover:text-indigo-200 transition-colors text-xs font-medium px-2 py-2 rounded-xl hover:bg-white/5 hidden sm:flex items-center gap-1.5">
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" /></svg>
-                  {userName}
-                </button>
-              </form>
-            </div>
-          )}
-        </div>
-      </header>
+    <div>
 
       {/* ── Add Unit Form ───────────────────────────────────── */}
       {view === 'add' && (
-        <main className="max-w-3xl mx-auto px-6 py-8">
+        <main className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-7 space-y-6">
+          <PageHeader
+            eyebrow="Rental income"
+            title="Add rental property"
+            actions={<button type="button" onClick={closeAdd} className="inline-flex items-center gap-2 h-11 px-4 rounded-[10px] border border-slate-300 bg-white text-slate-900 text-sm font-semibold hover:bg-slate-50 transition-colors">Cancel</button>}
+          />
           <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-7">
-            <h2 className="text-lg font-bold text-slate-800 mb-6">Add Rental Property</h2>
             <form ref={addFormRef} onSubmit={handleAddUnit} className="space-y-6">
               <FormSection title="Property">
                 <div className="sm:col-span-2">
@@ -469,7 +405,7 @@ export default function RentTracker({
               {formError && <p className="text-red-500 text-sm">{formError}</p>}
               <div className="flex gap-3 pt-2">
                 <button type="button" onClick={closeAdd} className="flex-1 border border-slate-200 text-slate-600 font-semibold text-sm py-3 rounded-xl hover:bg-slate-50 transition-colors">Cancel</button>
-                <button type="submit" disabled={isPending} className="flex-1 bg-indigo-500 hover:bg-indigo-400 disabled:opacity-60 text-white font-bold text-sm py-3 rounded-xl transition-colors">
+                <button type="submit" disabled={isPending} className="flex-1 bg-[#1D4ED8] hover:bg-[#1E3A8A] disabled:opacity-60 text-white font-bold text-sm py-3 rounded-xl transition-colors">
                   {isPending ? 'Saving…' : 'Save Property'}
                 </button>
               </div>
@@ -482,7 +418,17 @@ export default function RentTracker({
       {view === 'detail' && selectedUnit && (() => {
         const sc = STATUS_CONFIG[selectedUnit.status] ?? STATUS_CONFIG.active;
         return (
-          <main className="max-w-6xl mx-auto px-6 py-7 space-y-6">
+          <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-7 space-y-6">
+            <PageHeader
+              eyebrow="Rent property"
+              title={`${selectedUnit.address}${selectedUnit.unit_number ? ` · ${selectedUnit.unit_number}` : ''}`}
+              subtitle={selectedUnit.tenant_first_name ? `${selectedUnit.tenant_first_name} ${selectedUnit.tenant_last_name ?? ''}`.trim() : 'Vacant'}
+              actions={
+                <button type="button" onClick={() => { setSelectedId(null); setPayments([]); setLeases([]); }} className="inline-flex items-center gap-2 h-11 px-4 rounded-[10px] border border-slate-300 bg-white text-slate-900 text-sm font-semibold hover:bg-slate-50 transition-colors">
+                  ← Back to properties
+                </button>
+              }
+            />
             {/* Header card */}
             <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
               <div className="bg-gradient-to-br from-[#080F2A] via-[#0D1D5C] to-[#0B1437] px-6 py-6">
@@ -563,7 +509,7 @@ export default function RentTracker({
                 <h3 className="text-base font-bold text-slate-800">Lease History</h3>
                 <button
                   onClick={() => { setFormError(''); setShowExtend(true); }}
-                  className="flex items-center gap-1.5 bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-bold px-3 py-2 rounded-xl transition-colors"
+                  className="flex items-center gap-1.5 bg-[#1D4ED8] hover:bg-[#1E3A8A] text-white text-xs font-bold px-3 py-2 rounded-xl transition-colors"
                 >
                   <IPlus /> Extend Lease
                 </button>
@@ -644,7 +590,7 @@ export default function RentTracker({
                 <h3 className="text-base font-bold text-slate-800">Payment History</h3>
                 <button
                   onClick={() => setShowAddPayment(true)}
-                  className="flex items-center gap-1.5 bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-bold px-3 py-2 rounded-xl transition-colors"
+                  className="flex items-center gap-1.5 bg-[#1D4ED8] hover:bg-[#1E3A8A] text-white text-xs font-bold px-3 py-2 rounded-xl transition-colors"
                 >
                   <IPlus /> Record Payment
                 </button>
@@ -693,7 +639,17 @@ export default function RentTracker({
 
       {/* ── List View ───────────────────────────────────────── */}
       {view === 'list' && (
-        <main className="max-w-7xl mx-auto px-6 py-7 space-y-6">
+        <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-7 space-y-6">
+          <PageHeader
+            eyebrow="Rental income"
+            title="Rent properties"
+            subtitle="Units, tenants, leases and rent collected"
+            actions={
+              <button type="button" onClick={() => setShowAdd(true)} className="inline-flex items-center gap-2 h-11 px-4 rounded-[10px] bg-[#1D4ED8] hover:bg-[#1E3A8A] text-white text-sm font-semibold transition-colors">
+                <IPlus /> Add property
+              </button>
+            }
+          />
 
           {/* KPI Cards */}
           <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
@@ -879,7 +835,7 @@ export default function RentTracker({
               {formError && <p className="text-red-500 text-sm">{formError}</p>}
               <div className="flex gap-3">
                 <button type="button" onClick={closeEdit} className="flex-1 border border-slate-200 text-slate-600 font-semibold text-sm py-3 rounded-xl hover:bg-slate-50 transition-colors">Cancel</button>
-                <button type="submit" disabled={isPending} className="flex-1 bg-indigo-500 hover:bg-indigo-400 disabled:opacity-60 text-white font-bold text-sm py-3 rounded-xl transition-colors">
+                <button type="submit" disabled={isPending} className="flex-1 bg-[#1D4ED8] hover:bg-[#1E3A8A] disabled:opacity-60 text-white font-bold text-sm py-3 rounded-xl transition-colors">
                   {isPending ? 'Saving…' : 'Save Changes'}
                 </button>
               </div>
@@ -922,7 +878,7 @@ export default function RentTracker({
                 {formError && <p className="text-red-500 text-sm">{formError}</p>}
                 <div className="flex gap-3 pt-1">
                   <button type="button" onClick={() => setShowExtend(false)} className="flex-1 border border-slate-200 text-slate-600 font-semibold text-sm py-3 rounded-xl hover:bg-slate-50">Cancel</button>
-                  <button type="submit" disabled={isPending} className="flex-1 bg-indigo-500 hover:bg-indigo-400 disabled:opacity-60 text-white font-bold text-sm py-3 rounded-xl">
+                  <button type="submit" disabled={isPending} className="flex-1 bg-[#1D4ED8] hover:bg-[#1E3A8A] disabled:opacity-60 text-white font-bold text-sm py-3 rounded-xl">
                     {isPending ? 'Saving…' : 'Extend Lease'}
                   </button>
                 </div>
@@ -983,7 +939,7 @@ export default function RentTracker({
               </div>
               <div className="flex gap-3 pt-2">
                 <button type="button" onClick={() => setEditPayment(null)} className="flex-1 border border-slate-200 text-slate-600 font-semibold text-sm py-3 rounded-xl hover:bg-slate-50">Cancel</button>
-                <button type="submit" disabled={isPending} className="flex-1 bg-indigo-500 hover:bg-indigo-400 disabled:opacity-60 text-white font-bold text-sm py-3 rounded-xl">
+                <button type="submit" disabled={isPending} className="flex-1 bg-[#1D4ED8] hover:bg-[#1E3A8A] disabled:opacity-60 text-white font-bold text-sm py-3 rounded-xl">
                   {isPending ? 'Saving…' : 'Save Changes'}
                 </button>
               </div>

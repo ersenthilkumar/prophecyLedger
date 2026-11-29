@@ -1,27 +1,23 @@
 import { connection } from 'next/server';
-import { auth } from '@/auth';
 import { getRentUnits, getRentAlerts, getCollectedThisMonth } from '@/app/actions/rent';
 import RentTracker from './RentTracker';
 
 export default async function RentPage() {
   await connection();
+  let data: [Awaited<ReturnType<typeof getRentUnits>>, Awaited<ReturnType<typeof getRentAlerts>>, number] | null = null;
+  let msg = '';
   try {
-    const [units, alerts, collectedThisMonth, session] = await Promise.all([
-      getRentUnits(),
-      getRentAlerts(),
-      getCollectedThisMonth(),
-      auth(),
-    ]);
-    return (
-      <RentTracker
-        initialUnits={units}
-        alerts={alerts}
-        collectedThisMonth={collectedThisMonth}
-        userName={session?.user?.name ?? ''}
-      />
-    );
+    data = await Promise.all([getRentUnits(), getRentAlerts(), getCollectedThisMonth()]);
   } catch (e: unknown) {
-    const msg = e instanceof Error ? e.message : String(e);
+    msg = e instanceof Error ? e.message : String(e);
+  }
+
+  if (data) {
+    const [units, alerts, collectedThisMonth] = data;
+    return <RentTracker initialUnits={units} alerts={alerts} collectedThisMonth={collectedThisMonth} />;
+  }
+
+  {
     const isMissingTable = msg.includes('relation') && msg.includes('does not exist');
     return (
       <div className="min-h-screen bg-[#F2F5FB] flex items-center justify-center p-6">

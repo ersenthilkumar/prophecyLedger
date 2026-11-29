@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import type { AllPayment, MissingInterestMonth } from '@/app/actions';
-import { LogoMark } from '@/app/components/Logo';
+import { PageHeader } from '@/app/components/AppShell';
 
 function currency(n: number) {
   return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2 }).format(n);
@@ -92,31 +92,9 @@ export default function PaymentsView({ payments, warnings }: { payments: AllPaym
     : warnings.filter(w => w.missing_month.startsWith(yearFilter));
 
   return (
-    <div className="min-h-screen bg-[#F2F5FB]">
-
-      {/* ── Header ── */}
-      <header className="bg-gradient-to-r from-[#080F2A] via-[#0D1D5C] to-[#080F2A] shadow-xl border-b border-white/5">
-        <div className="max-w-7xl mx-auto px-6 py-5 flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            <Link href="/" className="flex items-center gap-1.5 text-indigo-300/60 hover:text-indigo-200 transition-colors text-sm font-medium">
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-              </svg>
-              Dashboard
-            </Link>
-            <span className="text-indigo-300/20 text-lg">/</span>
-            <div className="flex items-center gap-2.5">
-              <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-blue-400 to-indigo-600 flex items-center justify-center text-white"><LogoMark className="w-4 h-4" /></div>
-              <div>
-                <p className="text-white font-bold text-[15px] leading-none">Payment History</p>
-                <p className="text-indigo-300/50 text-[10px] mt-0.5 tracking-[0.15em] font-medium">ALL LOANS · MONTHLY VIEW</p>
-              </div>
-            </div>
-          </div>
-        </div>
-      </header>
-
-      <main className="max-w-7xl mx-auto px-6 py-7 space-y-6">
+    <div>
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-7 space-y-6">
+        <PageHeader eyebrow="Payments" title="Payment history" subtitle="All loans · grouped by the month received" />
 
         {/* ── KPI row (all-time) ── */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">

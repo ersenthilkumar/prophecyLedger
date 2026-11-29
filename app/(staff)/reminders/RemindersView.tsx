@@ -3,7 +3,7 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { LogoMark } from '@/app/components/Logo';
+import { PageHeader } from '@/app/components/AppShell';
 import { previewReminder, sendReminders } from '@/app/actions/reminders';
 import type { ReminderCandidate, SendResult } from '@/lib/reminders';
 
@@ -86,25 +86,9 @@ export default function RemindersView({ candidates, userEmail }: { candidates: R
   }
 
   return (
-    <div className="min-h-screen bg-[#F2F5FB]">
-      <header className="bg-gradient-to-r from-[#080F2A] via-[#0D1D5C] to-[#080F2A] shadow-xl border-b border-white/5">
-        <div className="max-w-7xl mx-auto px-6 py-5 flex items-center gap-4">
-          <Link href="/" className="flex items-center gap-1.5 text-indigo-300/60 hover:text-indigo-200 transition-colors text-sm font-medium">
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" /></svg>
-            Dashboard
-          </Link>
-          <span className="text-indigo-300/20 text-lg">/</span>
-          <div className="flex items-center gap-2.5">
-            <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-blue-400 to-indigo-600 flex items-center justify-center text-white"><LogoMark className="w-4 h-4" /></div>
-            <div>
-              <p className="text-white font-bold text-[15px] leading-none">Interest Reminders</p>
-              <p className="text-indigo-300/50 text-[10px] mt-0.5 tracking-[0.15em] font-medium">EMAIL BORROWERS · MANUAL SEND</p>
-            </div>
-          </div>
-        </div>
-      </header>
-
-      <main className="max-w-7xl mx-auto px-6 py-7 space-y-6">
+    <div>
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-7 space-y-6">
+        <PageHeader eyebrow="Reminders" title="Interest reminders" subtitle="Email borrowers the interest they owe · manual send" />
         <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
           <KPI label="Loans with interest due" value={String(candidates.length)} border="border-l-amber-500" />
           <KPI label="Total interest due" value={currency(totalDue)} border="border-l-indigo-500" />
@@ -139,7 +123,7 @@ export default function RemindersView({ candidates, userEmail }: { candidates: R
               <p className="text-xs text-slate-400 mt-0.5">Amounts are recalculated when you send.</p>
             </div>
             <button onClick={() => send([...selected])} disabled={isPending || selected.size === 0}
-              className="bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-xs font-bold px-4 py-2 rounded-xl shadow-sm transition-colors">
+              className="bg-[#1D4ED8] hover:bg-[#1E3A8A] disabled:opacity-40 text-white text-xs font-bold px-4 py-2 rounded-xl shadow-sm transition-colors">
               {isPending ? 'Working…' : `Send to selected (${selected.size})`}
             </button>
           </div>
@@ -237,7 +221,7 @@ export default function RemindersView({ candidates, userEmail }: { candidates: R
               </button>
               <button onClick={() => { const id = preview.loanId; setPreview(null); send([id]); }}
                 disabled={isPending || !candidates.find(c => c.loan_id === preview.loanId)?.email}
-                className="bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-bold px-4 py-2 rounded-xl disabled:opacity-40">
+                className="bg-[#1D4ED8] hover:bg-[#1E3A8A] text-white text-sm font-bold px-4 py-2 rounded-xl disabled:opacity-40">
                 Send to borrower
               </button>
             </div>

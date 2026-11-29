@@ -3,9 +3,8 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { LogoMark } from '@/app/components/Logo';
+import { PageHeader } from '@/app/components/AppShell';
 import { confirmSuggestion, dismissSuggestion, assignAndConfirm } from '@/app/actions/import';
-import { signOutAction } from '@/app/actions/auth';
 import type { SuggestedPayment } from '@/app/actions/import';
 import type { LoanRecord } from '@/app/actions';
 
@@ -72,7 +71,7 @@ function AssignModal({
           <button
             onClick={handleConfirm}
             disabled={isPending}
-            className="flex-1 bg-indigo-500 hover:bg-indigo-400 disabled:opacity-60 text-white font-bold text-sm py-2.5 rounded-xl transition-all"
+            className="flex-1 bg-[#1D4ED8] hover:bg-[#1E3A8A] disabled:opacity-60 text-white font-bold text-sm py-2.5 rounded-xl transition-all"
           >
             {isPending ? 'Confirming…' : 'Confirm Payment'}
           </button>
@@ -145,7 +144,7 @@ function SuggestionRow({ s, loans }: { s: SuggestedPayment; loans: LoanRecord[] 
             </button>
           ) : (
             <button onClick={() => setShowAssign(true)} disabled={isPending}
-              className="flex-1 bg-indigo-500 hover:bg-indigo-400 disabled:opacity-60 text-white font-bold text-xs py-2 rounded-lg transition-all">
+              className="flex-1 bg-[#1D4ED8] hover:bg-[#1E3A8A] disabled:opacity-60 text-white font-bold text-xs py-2 rounded-lg transition-all">
               Assign
             </button>
           )}
@@ -204,59 +203,24 @@ function SuggestionRow({ s, loans }: { s: SuggestedPayment; loans: LoanRecord[] 
 }
 
 export default function SuggestionsView({
-  suggestions, totalPending, loans, userName,
+  suggestions, totalPending, loans,
 }: {
   suggestions: SuggestedPayment[];
   totalPending: number;
   loans: LoanRecord[];
-  userName: string;
 }) {
   return (
-    <div className="min-h-screen bg-slate-50">
-      <header className="bg-gradient-to-r from-[#080F2A] via-[#0D1D5C] to-[#080F2A] shadow-xl border-b border-white/5">
-        <div className="max-w-7xl mx-auto px-6 py-5 flex items-center justify-between">
-          <div className="flex items-center gap-3.5">
-            <Link href="/" className="flex items-center gap-3.5 group">
-              <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-blue-400 to-indigo-600 flex items-center justify-center text-white shadow-lg shadow-indigo-900/40 shrink-0">
-                <LogoMark className="w-6 h-6" />
-              </div>
-              <div>
-                <h1 className="text-white font-bold text-[17px] leading-none tracking-tight group-hover:text-indigo-200 transition-colors">Prophecy Capital</h1>
-                <p className="text-indigo-300/50 text-[10px] mt-1 tracking-[0.15em] font-medium">SUGGESTED PAYMENTS</p>
-              </div>
-            </Link>
-          </div>
-          <div className="flex items-center gap-3">
-            <Link href="/settings" className="text-indigo-300/60 hover:text-indigo-200 text-xs font-medium px-3 py-2 rounded-xl hover:bg-white/5 transition-colors">
-              Settings
-            </Link>
-            {userName && <span className="hidden sm:block text-indigo-300/50 text-xs">{userName}</span>}
-            <form action={signOutAction}>
-              <button type="submit" className="text-indigo-300/60 hover:text-red-400 transition-colors px-2 py-2 rounded-xl hover:bg-white/5">
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
-                </svg>
-              </button>
-            </form>
-          </div>
-        </div>
-      </header>
+    <div>
 
-      <main className="max-w-7xl mx-auto px-6 py-8">
-        <div className="flex items-center justify-between mb-6">
-          <div>
-            <h2 className="text-xl font-bold text-slate-900">
-              Suggested Payments
-              {totalPending > 0 && (
-                <span className="ml-2 inline-flex items-center justify-center w-6 h-6 rounded-full bg-indigo-500 text-white text-xs font-black">{totalPending}</span>
-              )}
-            </h2>
-            <p className="text-sm text-slate-500 mt-1">Deposits from your bank statement matched against active loans.</p>
-          </div>
-          <Link href="/settings" className="text-sm font-bold text-indigo-600 hover:text-indigo-800 transition-colors">
-            Import settings →
-          </Link>
-        </div>
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-7 space-y-6">
+        <PageHeader
+          eyebrow="Bank imports"
+          title={<>Suggested payments{totalPending > 0 && (
+            <span className="ml-2 align-middle inline-flex items-center justify-center min-w-7 h-7 px-2 rounded-full bg-[#1D4ED8] text-white text-sm font-bold">{totalPending}</span>
+          )}</>}
+          subtitle="Deposits from your bank statement matched against active loans."
+          actions={<Link href="/settings" className="inline-flex items-center h-11 px-4 rounded-[10px] border border-slate-300 bg-white text-slate-900 text-sm font-semibold hover:bg-slate-50">Import statement</Link>}
+        />
 
         {suggestions.length === 0 ? (
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm px-8 py-16 text-center">

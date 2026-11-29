@@ -4,8 +4,9 @@ import { useState, useTransition, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { addLoan, updateLoanStatus, deleteLoan, updateBorrower, updateLoan } from '../actions';
-import { signOutAction } from '../actions/auth';
-import { LogoMark } from './Logo';
+import { PageHeader } from './AppShell';
+import PortfolioOverview from './PortfolioOverview';
+import type { PortfolioAnalytics } from '@/lib/portfolio';
 import type { LoanRecord, LoanAlert } from '../actions';
 import { expectedInterest, todayYMD } from '@/lib/interest';
 import { SortableHeader, sortRows, useSort } from './SortableHeader';
@@ -28,6 +29,9 @@ const LOAN_COLUMNS: { key: LoanSortKey; label: string }[] = [
   { key: 'status',      label: 'Status' },
 ];
 
+const BTN_PRIMARY   = 'inline-flex items-center gap-2 h-11 px-4 rounded-[10px] bg-[#1D4ED8] hover:bg-[#1E3A8A] text-white text-sm font-semibold transition-colors';
+const BTN_SECONDARY = 'inline-flex items-center gap-2 h-11 px-4 rounded-[10px] border border-slate-300 bg-white text-slate-900 text-sm font-semibold hover:bg-slate-50 transition-colors';
+
 const STATUS_CONFIG: Record<string, { label: string; bg: string; text: string; dot: string }> = {
   application: { label: 'Application', bg: 'bg-slate-100',  text: 'text-slate-600',   dot: 'bg-slate-400'   },
   in_review:   { label: 'In Review',   bg: 'bg-amber-50',   text: 'text-amber-700',   dot: 'bg-amber-400'   },
@@ -48,40 +52,6 @@ function ltv(loan: number, value: number) {
 }
 
 /* ── Icons ─────────────────────────────────────────────────── */
-const IEye = () => (
-  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-  </svg>
-);
-const IEyeOff = () => (
-  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
-  </svg>
-);
-const IDoc = () => (
-  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
-      d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-  </svg>
-);
-const IActivity = () => (
-  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" />
-  </svg>
-);
-const IDollar = () => (
-  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
-      d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-  </svg>
-);
-const IPercent = () => (
-  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
-      d="M9 14l6-6m-5.5.5h.01m4.99 5h.01M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16l3.5-2 3.5 2 3.5-2 3.5 2z" />
-  </svg>
-);
 const ISearch = () => (
   <svg className="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
@@ -100,7 +70,7 @@ const IEmpty = () => (
 );
 
 /* ── Main component ─────────────────────────────────────────── */
-export default function LoanTracker({ initialLoans, alerts, userName }: { initialLoans: LoanRecord[]; alerts: LoanAlert[]; userName: string }) {
+export default function LoanTracker({ initialLoans, alerts, analytics }: { initialLoans: LoanRecord[]; alerts: LoanAlert[]; analytics: PortfolioAnalytics | null }) {
   const router = useRouter();
   const loans  = initialLoans;
 
@@ -112,7 +82,6 @@ export default function LoanTracker({ initialLoans, alerts, userName }: { initia
   const [editError, setEditError]       = useState('');
   const [filterStatus, setFilterStatus] = useState('all');
   const [search, setSearch]             = useState('');
-  const [showSummary, setShowSummary]   = useState(false);
   const [isPending, startTransition]    = useTransition();
   const [formError, setFormError]       = useState('');
   const formRef = useRef<HTMLFormElement>(null);
@@ -140,9 +109,6 @@ export default function LoanTracker({ initialLoans, alerts, userName }: { initia
     status:      l => Object.keys(STATUS_CONFIG).indexOf(l.status),
   });
 
-  const activeLoans    = loans.filter(l => l.status === 'active');
-  const totalPortfolio = activeLoans.reduce((s, l) => s + l.loan_amount, 0);
-  const avgRate        = loans.length ? loans.reduce((s, l) => s + l.interest_rate, 0) / loans.length : 0;
 
   function closeAdd() {
     setShowAdd(false); setStep(1); setFormError(''); formRef.current?.reset();
@@ -164,120 +130,37 @@ export default function LoanTracker({ initialLoans, alerts, userName }: { initia
   const view: 'add' | 'detail' | 'list' = showAdd ? 'add' : selectedLoan ? 'detail' : 'list';
 
   return (
-    <div className="min-h-screen bg-[#F2F5FB]">
-
-      {/* ── Header ───────────────────────────────────────── */}
-      <header className="bg-gradient-to-r from-[#080F2A] via-[#0D1D5C] to-[#080F2A] shadow-xl border-b border-white/5">
-        <div className="max-w-7xl mx-auto px-6 py-5 flex items-center justify-between">
-
-          {/* Logo — always visible */}
-          <div className="flex items-center gap-4 min-w-0">
-            <Link href="/" onClick={() => { setSelectedLoan(null); setShowAdd(false); }} className="flex items-center gap-3.5 group shrink-0">
-              <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-blue-400 to-indigo-600 flex items-center justify-center text-white shadow-lg shadow-indigo-900/40">
-                <LogoMark className="w-6 h-6" />
-              </div>
-              <div className="hidden sm:block">
-                <h1 className="text-white font-bold text-[17px] leading-none tracking-tight group-hover:text-indigo-200 transition-colors">Prophecy Capital</h1>
-                <p className="text-indigo-300/50 text-[10px] mt-1 tracking-[0.15em] font-medium">PROPHECYLEDGER · LOAN TRACKING</p>
-              </div>
-            </Link>
-
-            {/* Breadcrumb when viewing detail */}
-            {view === 'detail' && selectedLoan && (
-              <>
-                <span className="text-indigo-300/20 text-lg hidden sm:inline">/</span>
-                <div className="hidden sm:block min-w-0">
-                  <p className="text-white font-bold text-[15px] leading-none truncate">{selectedLoan.first_name} {selectedLoan.last_name}</p>
-                  <p className="text-indigo-300/50 text-[10px] mt-0.5 font-mono tracking-widest">{selectedLoan.loan_number}</p>
-                </div>
-              </>
-            )}
-          </div>
-
-          {/* Right-side controls */}
+    <div>
+      {/* ── Page header (navigation lives in the sidebar) ── */}
+      <div className="px-4 sm:px-6 pt-7">
+        <div className={`${view === 'add' ? 'max-w-2xl' : view === 'detail' ? 'max-w-6xl' : 'max-w-7xl'} mx-auto`}>
           {view === 'add' ? (
-            <button
-              onClick={closeAdd}
-              className="flex items-center gap-1.5 text-indigo-300/60 hover:text-indigo-200 transition-colors text-sm font-medium px-3 py-2 rounded-xl hover:bg-white/5"
-            >
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-              </svg>
-              <span className="hidden sm:inline">Cancel</span>
-            </button>
-          ) : view === 'detail' ? (
-            <button
-              onClick={() => setSelectedLoan(null)}
-              className="flex items-center gap-1.5 text-indigo-300/60 hover:text-indigo-200 transition-colors text-sm font-medium px-3 py-2 rounded-xl hover:bg-white/5"
-            >
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-              </svg>
-              <span className="hidden sm:inline">Back to Loans</span>
-            </button>
+            <PageHeader
+              eyebrow="Loans"
+              title="Add new loan"
+              subtitle={`Step ${step} of 3 — ${STEP_LABELS[step]}`}
+              actions={<button type="button" onClick={closeAdd} className={BTN_SECONDARY}>Cancel</button>}
+            />
+          ) : view === 'detail' && selectedLoan ? (
+            <PageHeader
+              eyebrow={selectedLoan.loan_number}
+              title={`${selectedLoan.first_name} ${selectedLoan.last_name}`}
+              actions={<button type="button" onClick={() => setSelectedLoan(null)} className={BTN_SECONDARY}>← Back to loans</button>}
+            />
           ) : (
-            <div className="flex items-center gap-2 sm:gap-3">
-              <Link href="/suggestions" className="flex items-center gap-1.5 text-indigo-300/60 hover:text-indigo-200 transition-colors text-sm font-medium px-3 py-2 rounded-xl hover:bg-white/5">
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
-                </svg>
-                <span className="hidden sm:inline">Suggestions</span>
-              </Link>
-              <Link href="/reminders" className="flex items-center gap-1.5 text-indigo-300/60 hover:text-indigo-200 transition-colors text-sm font-medium px-3 py-2 rounded-xl hover:bg-white/5">
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
-                    d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-                </svg>
-                <span className="hidden sm:inline">Reminders</span>
-              </Link>
-              <Link href="/payments" className="flex items-center gap-1.5 text-indigo-300/60 hover:text-indigo-200 transition-colors text-sm font-medium px-3 py-2 rounded-xl hover:bg-white/5">
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
-                    d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
-                </svg>
-                <span className="hidden sm:inline">Payments</span>
-              </Link>
-              <Link href="/rent" className="flex items-center gap-1.5 text-indigo-300/60 hover:text-indigo-200 transition-colors text-sm font-medium px-3 py-2 rounded-xl hover:bg-white/5">
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
-                </svg>
-                <span className="hidden sm:inline">Rent</span>
-              </Link>
-              <button
-                onClick={() => setShowAdd(true)}
-                className="flex items-center gap-2 bg-indigo-500 hover:bg-indigo-400 active:scale-95 transition-all duration-150 text-white text-sm font-bold px-3 sm:px-4 py-2.5 rounded-xl shadow-lg shadow-indigo-900/30"
-              >
-                <IPlus /> <span className="hidden sm:inline">Add New Loan</span>
-              </button>
-              <div className="hidden sm:flex items-center gap-2 pl-1 border-l border-white/10 ml-1">
-                {userName && <span className="text-indigo-300/50 text-xs font-medium truncate max-w-[120px]">{userName}</span>}
-                <form action={signOutAction}>
-                  <button type="submit" title="Sign out" className="flex items-center gap-1.5 text-indigo-300/60 hover:text-red-400 transition-colors text-sm font-medium px-2.5 py-2 rounded-xl hover:bg-white/5">
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
-                    </svg>
-                  </button>
-                </form>
-              </div>
-              <form action={signOutAction} className="sm:hidden">
-                <button type="submit" title="Sign out" className="flex items-center text-indigo-300/60 hover:text-red-400 transition-colors px-2 py-2 rounded-xl hover:bg-white/5">
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
-                  </svg>
-                </button>
-              </form>
-            </div>
+            <PageHeader
+              eyebrow="Portfolio"
+              title="Portfolio overview"
+              subtitle="Active loans · interest on actual/365"
+              actions={<button type="button" onClick={() => setShowAdd(true)} className={BTN_PRIMARY}><IPlus /> New loan</button>}
+            />
           )}
         </div>
-      </header>
+      </div>
 
       {/* ── Add Loan Form ──────────────────────────────────── */}
       {view === 'add' && (
         <main className="max-w-2xl mx-auto px-6 py-8">
-          <div className="mb-6">
-            <h2 className="text-xl font-black text-slate-900">Add New Loan</h2>
-            <p className="text-xs text-slate-400 mt-1">Step {step} of 3 — {STEP_LABELS[step]}</p>
-          </div>
           <div className="mb-6">
             <div className="flex items-start">
               {([1, 2, 3] as Step[]).map((n, i) => (
@@ -546,27 +429,9 @@ export default function LoanTracker({ initialLoans, alerts, userName }: { initia
       {view === 'list' && (
         <main className="max-w-7xl mx-auto px-6 py-7 space-y-6">
 
-          {/* KPI Cards — hidden by default for privacy (e.g. screen sharing) */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <p className="text-[11px] font-bold text-slate-400 uppercase tracking-[0.1em]">Portfolio Summary</p>
-              <button
-                type="button"
-                onClick={() => setShowSummary(s => !s)}
-                aria-pressed={showSummary}
-                className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-indigo-600 px-2.5 py-1.5 rounded-lg hover:bg-white transition-colors"
-              >
-                {showSummary ? <IEyeOff /> : <IEye />}
-                {showSummary ? 'Hide' : 'Show'}
-              </button>
-            </div>
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-              <KPICard masked={!showSummary} label="Total Loans"       value={loans.length.toString()}                  icon={<IDoc />}      iconClass="bg-blue-100 text-blue-600"      border="border-l-blue-500" />
-              <KPICard masked={!showSummary} label="Active Loans"      value={activeLoans.length.toString()}             icon={<IActivity />} iconClass="bg-emerald-100 text-emerald-600" border="border-l-emerald-500" />
-              <KPICard masked={!showSummary} label="Active Portfolio"  value={currency(totalPortfolio)}                  icon={<IDollar />}   iconClass="bg-violet-100 text-violet-600"   border="border-l-violet-500" />
-              <KPICard masked={!showSummary} label="Avg Interest Rate" value={avgRate ? avgRate.toFixed(2) + '%' : '—'} icon={<IPercent />}  iconClass="bg-amber-100 text-amber-600"     border="border-l-amber-500" />
-            </div>
-          </div>
+          {analytics
+            ? <PortfolioOverview analytics={analytics} />
+            : <p className="text-sm text-slate-500">Portfolio analytics are unavailable right now.</p>}
 
           {/* Alerts */}
           {alerts.length > 0 && <AlertsPanel alerts={alerts} />}
@@ -866,7 +731,7 @@ function AlertsPanel({ alerts }: { alerts: LoanAlert[] }) {
                       <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10.5px] font-bold ${cfg.badge}`}>{cfg.label} — {cfg.desc}</span>
                     </div>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      No payment received this month for {new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1).toLocaleString('en-US', { month: 'long' })}'s accrued interest ·
+                      No payment received this month for {new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1).toLocaleString('en-US', { month: 'long' })}&apos;s accrued interest ·
                       Interest due: <span className="font-semibold text-slate-700">{new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2 }).format(monthlyInterest)}</span> ·
                       Outstanding: <span className="font-semibold text-slate-700">{new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(alert.outstanding_balance)}</span> ·
                       <span className="font-semibold text-slate-600"> {alert.days_overdue + 1} day{alert.days_overdue + 1 !== 1 ? 's' : ''} past the {alert.threshold_day}{ordinal(alert.threshold_day)}</span>
@@ -887,22 +752,6 @@ function AlertsPanel({ alerts }: { alerts: LoanAlert[] }) {
 
 function ordinal(n: number): string {
   return n === 1 ? 'st' : n === 2 ? 'nd' : n === 3 ? 'rd' : 'th';
-}
-
-function KPICard({ label, value, icon, iconClass, border, masked = false }: { label: string; value: string; icon: React.ReactNode; iconClass: string; border: string; masked?: boolean }) {
-  return (
-    <div className={`bg-white rounded-2xl p-5 shadow-sm border border-slate-100 border-l-4 ${border} flex items-center gap-4`}>
-      <div className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${iconClass}`}>{icon}</div>
-      <div className="min-w-0">
-        <p className="text-[10.5px] font-bold text-slate-400 uppercase tracking-[0.1em]">{label}</p>
-        {/* When masked, the real value is not rendered at all (not just blurred) */}
-        <p className={`text-[22px] font-black mt-0.5 truncate leading-none ${masked ? 'text-slate-300 tracking-widest select-none' : 'text-slate-800'}`}
-          aria-label={masked ? `${label} hidden` : undefined}>
-          {masked ? '••••' : value}
-        </p>
-      </div>
-    </div>
-  );
 }
 
 function DR({ label, value }: { label: string; value: string }) {

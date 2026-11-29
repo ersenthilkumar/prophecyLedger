@@ -3,8 +3,7 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { LogoMark } from '@/app/components/Logo';
-import { signOutAction } from '@/app/actions/auth';
+import { PageHeader } from '@/app/components/AppShell';
 import { importStatement, type ImportResult, type StatementUpload } from '@/app/actions/import';
 
 function fmt(dateStr: string | null) {
@@ -16,9 +15,8 @@ function fmt(dateStr: string | null) {
 }
 
 export default function SettingsView({
-  userName, uploads,
+  uploads,
 }: {
-  userName: string;
   uploads: StatementUpload[];
 }) {
   const router = useRouter();
@@ -35,38 +33,10 @@ export default function SettingsView({
   }
 
   return (
-    <div className="min-h-screen bg-slate-50">
-      <header className="bg-gradient-to-r from-[#080F2A] via-[#0D1D5C] to-[#080F2A] shadow-xl border-b border-white/5">
-        <div className="max-w-4xl mx-auto px-6 py-5 flex items-center justify-between">
-          <div className="flex items-center gap-3.5">
-            <Link href="/" className="flex items-center gap-3.5 group">
-              <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-blue-400 to-indigo-600 flex items-center justify-center text-white shadow-lg shadow-indigo-900/40 shrink-0">
-                <LogoMark className="w-6 h-6" />
-              </div>
-              <div>
-                <h1 className="text-white font-bold text-[17px] leading-none tracking-tight group-hover:text-indigo-200 transition-colors">Prophecy Capital</h1>
-                <p className="text-indigo-300/50 text-[10px] mt-1 tracking-[0.15em] font-medium">SETTINGS</p>
-              </div>
-            </Link>
-          </div>
-          <div className="flex items-center gap-3">
-            {userName && <span className="hidden sm:block text-indigo-300/50 text-xs">{userName}</span>}
-            <form action={signOutAction}>
-              <button type="submit" className="text-indigo-300/60 hover:text-red-400 transition-colors px-2 py-2 rounded-xl hover:bg-white/5">
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
-                </svg>
-              </button>
-            </form>
-          </div>
-        </div>
-      </header>
+    <div>
 
-      <main className="max-w-4xl mx-auto px-6 py-10 space-y-6">
-        <div>
-          <h2 className="text-xl font-bold text-slate-900">Settings</h2>
-          <p className="text-sm text-slate-500 mt-1">Import bank statements to auto-match incoming interest payments.</p>
-        </div>
+      <main className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-7 space-y-6">
+        <PageHeader eyebrow="Settings" title="Settings" subtitle="Import bank statements to auto-match incoming interest payments." />
 
         {/* Upload card */}
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
@@ -95,7 +65,7 @@ export default function SettingsView({
               <button
                 type="submit"
                 disabled={pending}
-                className="bg-indigo-500 hover:bg-indigo-400 disabled:opacity-60 active:scale-[0.98] transition-all text-white font-bold text-sm px-5 py-2.5 rounded-xl shadow-lg shadow-indigo-900/20"
+                className="bg-[#1D4ED8] hover:bg-[#1E3A8A] disabled:opacity-60 active:scale-[0.98] transition-all text-white font-bold text-sm px-5 py-2.5 rounded-xl shadow-sm"
               >
                 {pending ? 'Importing…' : 'Import'}
               </button>
