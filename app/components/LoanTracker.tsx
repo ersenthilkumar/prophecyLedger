@@ -48,6 +48,17 @@ function ltv(loan: number, value: number) {
 }
 
 /* ── Icons ─────────────────────────────────────────────────── */
+const IEye = () => (
+  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
+    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+  </svg>
+);
+const IEyeOff = () => (
+  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
+    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
+  </svg>
+);
 const IDoc = () => (
   <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
@@ -101,6 +112,7 @@ export default function LoanTracker({ initialLoans, alerts, userName }: { initia
   const [editError, setEditError]       = useState('');
   const [filterStatus, setFilterStatus] = useState('all');
   const [search, setSearch]             = useState('');
+  const [showSummary, setShowSummary]   = useState(false);
   const [isPending, startTransition]    = useTransition();
   const [formError, setFormError]       = useState('');
   const formRef = useRef<HTMLFormElement>(null);
@@ -534,12 +546,26 @@ export default function LoanTracker({ initialLoans, alerts, userName }: { initia
       {view === 'list' && (
         <main className="max-w-7xl mx-auto px-6 py-7 space-y-6">
 
-          {/* KPI Cards */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <KPICard label="Total Loans"       value={loans.length.toString()}                  icon={<IDoc />}      iconClass="bg-blue-100 text-blue-600"      border="border-l-blue-500" />
-            <KPICard label="Active Loans"      value={activeLoans.length.toString()}             icon={<IActivity />} iconClass="bg-emerald-100 text-emerald-600" border="border-l-emerald-500" />
-            <KPICard label="Active Portfolio"  value={currency(totalPortfolio)}                  icon={<IDollar />}   iconClass="bg-violet-100 text-violet-600"   border="border-l-violet-500" />
-            <KPICard label="Avg Interest Rate" value={avgRate ? avgRate.toFixed(2) + '%' : '—'} icon={<IPercent />}  iconClass="bg-amber-100 text-amber-600"     border="border-l-amber-500" />
+          {/* KPI Cards — hidden by default for privacy (e.g. screen sharing) */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <p className="text-[11px] font-bold text-slate-400 uppercase tracking-[0.1em]">Portfolio Summary</p>
+              <button
+                type="button"
+                onClick={() => setShowSummary(s => !s)}
+                aria-pressed={showSummary}
+                className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-indigo-600 px-2.5 py-1.5 rounded-lg hover:bg-white transition-colors"
+              >
+                {showSummary ? <IEyeOff /> : <IEye />}
+                {showSummary ? 'Hide' : 'Show'}
+              </button>
+            </div>
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <KPICard masked={!showSummary} label="Total Loans"       value={loans.length.toString()}                  icon={<IDoc />}      iconClass="bg-blue-100 text-blue-600"      border="border-l-blue-500" />
+              <KPICard masked={!showSummary} label="Active Loans"      value={activeLoans.length.toString()}             icon={<IActivity />} iconClass="bg-emerald-100 text-emerald-600" border="border-l-emerald-500" />
+              <KPICard masked={!showSummary} label="Active Portfolio"  value={currency(totalPortfolio)}                  icon={<IDollar />}   iconClass="bg-violet-100 text-violet-600"   border="border-l-violet-500" />
+              <KPICard masked={!showSummary} label="Avg Interest Rate" value={avgRate ? avgRate.toFixed(2) + '%' : '—'} icon={<IPercent />}  iconClass="bg-amber-100 text-amber-600"     border="border-l-amber-500" />
+            </div>
           </div>
 
           {/* Alerts */}
@@ -863,13 +889,17 @@ function ordinal(n: number): string {
   return n === 1 ? 'st' : n === 2 ? 'nd' : n === 3 ? 'rd' : 'th';
 }
 
-function KPICard({ label, value, icon, iconClass, border }: { label: string; value: string; icon: React.ReactNode; iconClass: string; border: string }) {
+function KPICard({ label, value, icon, iconClass, border, masked = false }: { label: string; value: string; icon: React.ReactNode; iconClass: string; border: string; masked?: boolean }) {
   return (
     <div className={`bg-white rounded-2xl p-5 shadow-sm border border-slate-100 border-l-4 ${border} flex items-center gap-4`}>
       <div className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${iconClass}`}>{icon}</div>
       <div className="min-w-0">
         <p className="text-[10.5px] font-bold text-slate-400 uppercase tracking-[0.1em]">{label}</p>
-        <p className="text-[22px] font-black text-slate-800 mt-0.5 truncate leading-none">{value}</p>
+        {/* When masked, the real value is not rendered at all (not just blurred) */}
+        <p className={`text-[22px] font-black mt-0.5 truncate leading-none ${masked ? 'text-slate-300 tracking-widest select-none' : 'text-slate-800'}`}
+          aria-label={masked ? `${label} hidden` : undefined}>
+          {masked ? '••••' : value}
+        </p>
       </div>
     </div>
   );
