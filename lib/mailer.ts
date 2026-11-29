@@ -7,6 +7,20 @@ function getResend() {
   return new Resend(process.env.RESEND_API_KEY);
 }
 
+/** Generic send; returns the Resend message id. Replies go to MAIL_REPLY_TO when set. */
+export async function sendEmail(msg: { to: string; subject: string; html: string; text?: string }): Promise<string | null> {
+  const { data, error } = await getResend().emails.send({
+    from: MAIL_FROM,
+    to: msg.to,
+    subject: msg.subject,
+    html: msg.html,
+    text: msg.text,
+    ...(process.env.MAIL_REPLY_TO ? { replyTo: process.env.MAIL_REPLY_TO } : {}),
+  });
+  if (error) throw new Error(error.message);
+  return data?.id ?? null;
+}
+
 export async function sendPasswordResetEmail(to: string, resetUrl: string) {
   const { error } = await getResend().emails.send({
     from: MAIL_FROM,

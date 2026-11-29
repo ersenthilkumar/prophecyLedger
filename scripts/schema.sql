@@ -155,6 +155,22 @@ CREATE TABLE IF NOT EXISTS rent_leases (
   created_at        TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- Log of interest-due reminder emails (manual now; automated later)
+CREATE TABLE IF NOT EXISTS email_reminders (
+  id          SERIAL PRIMARY KEY,
+  loan_id     INTEGER NOT NULL REFERENCES loans(id) ON DELETE CASCADE,
+  recipient   TEXT NOT NULL,
+  months      TEXT[] NOT NULL,             -- 'YYYY-MM' interest months covered
+  amount_due  NUMERIC(14,2) NOT NULL,
+  status      TEXT NOT NULL,               -- 'sent' | 'failed'
+  provider_id TEXT,                        -- Resend message id
+  error       TEXT,
+  trigger     TEXT NOT NULL DEFAULT 'manual',  -- 'manual' | 'auto'
+  sent_by     TEXT,
+  sent_at     TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS email_reminders_loan_idx ON email_reminders (loan_id, sent_at DESC);
+
 -- Migrations for existing databases:
 -- ALTER TABLE loans ADD COLUMN IF NOT EXISTS wired_amount NUMERIC(14,2) DEFAULT 0;
 -- ALTER TABLE suggested_payments RENAME COLUMN plaid_transaction_id TO bank_transaction_id;
