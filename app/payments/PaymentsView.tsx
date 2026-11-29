@@ -33,6 +33,7 @@ const MONTH_NAMES = ['January','February','March','April','May','June','July','A
 export default function PaymentsView({ payments, warnings }: { payments: AllPayment[]; warnings: MissingInterestMonth[] }) {
   const [yearFilter, setYearFilter]   = useState('all');
   const [monthFilter, setMonthFilter] = useState('all');
+  const [interestFilter, setInterestFilter] = useState('all'); // 'all' | 'none' | 'YYYY-MM'
 
   const years = [...new Set(payments.map(p => p.payment_date.slice(0, 4)))].sort((a, b) => b.localeCompare(a));
 
@@ -48,10 +49,20 @@ export default function PaymentsView({ payments, warnings }: { payments: AllPaym
     setMonthFilter('all');
   }
 
+  /* interest-for months present across all payments, newest first */
+  const interestMonths = [...new Set(payments.map(p => p.interest_month).filter((m): m is string => !!m))]
+    .sort((a, b) => b.localeCompare(a));
+  const hasUntagged = payments.some(p => !p.interest_month);
+
   /* final filtered list */
-  const filtered = monthFilter === 'all'
+  const filtered = (monthFilter === 'all'
     ? yearFiltered
-    : yearFiltered.filter(p => p.payment_date.slice(5, 7) === monthFilter);
+    : yearFiltered.filter(p => p.payment_date.slice(5, 7) === monthFilter)
+  ).filter(p =>
+    interestFilter === 'all' ? true
+    : interestFilter === 'none' ? !p.interest_month
+    : p.interest_month === interestFilter
+  );
 
   /* group by YYYY-MM, preserving desc order */
   const groups = filtered.reduce<Record<string, AllPayment[]>>((acc, p) => {
@@ -71,6 +82,8 @@ export default function PaymentsView({ payments, warnings }: { payments: AllPaym
   const filterLabel = [
     yearFilter !== 'all' ? yearFilter : null,
     monthFilter !== 'all' ? MONTH_NAMES[parseInt(monthFilter) - 1] : null,
+    interestFilter === 'none' ? 'No interest month'
+      : interestFilter !== 'all' ? `Interest for ${monthLabel(interestFilter)}` : null,
   ].filter(Boolean).join(' · ') || 'All Payments by Month';
 
   /* warnings filtered to selected year (or all if no year selected) */
@@ -125,7 +138,7 @@ export default function PaymentsView({ payments, warnings }: { payments: AllPaym
             </span>
           </p>
           {years.length > 0 && (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <select
                 value={yearFilter}
                 onChange={e => handleYearChange(e.target.value)}
@@ -144,6 +157,18 @@ export default function PaymentsView({ payments, warnings }: { payments: AllPaym
                 {availableMonths.map(m => (
                   <option key={m} value={m}>{MONTH_NAMES[parseInt(m) - 1]}</option>
                 ))}
+              </select>
+              <select
+                value={interestFilter}
+                onChange={e => setInterestFilter(e.target.value)}
+                aria-label="Interest for month"
+                className="flex-1 sm:flex-none border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-600 bg-white shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent transition-all"
+              >
+                <option value="all">All Interest Months</option>
+                {interestMonths.map(m => (
+                  <option key={m} value={m}>Interest for {shortMonth(m)}</option>
+                ))}
+                {hasUntagged && <option value="none">No interest month</option>}
               </select>
             </div>
           )}
