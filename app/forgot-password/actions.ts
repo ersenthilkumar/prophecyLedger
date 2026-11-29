@@ -32,7 +32,7 @@ export async function requestResetAction(
     VALUES (${userId}, ${tokenHash}, ${expiresAt.toISOString()})
   `;
 
-  const appUrl  = process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3000';
+  const appUrl  = process.env.APP_URL ?? process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3000';
   const resetUrl = `${appUrl}/reset-password?token=${plainToken}`;
 
   await sendPasswordResetEmail(email, resetUrl);

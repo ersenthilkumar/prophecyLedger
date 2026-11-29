@@ -44,7 +44,7 @@ async function issueInvite(user: { id: number; name: string; email: string; role
   const hash = crypto.createHash('sha256').update(plain).digest('hex');
   const expires = new Date(Date.now() + 72 * 60 * 60 * 1000);
   await sql`INSERT INTO password_reset_tokens (user_id, token_hash, expires_at) VALUES (${user.id}, ${hash}, ${expires.toISOString()})`;
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3000';
+  const appUrl = process.env.APP_URL ?? process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3000';
   try {
     await sendInviteEmail(user.email, user.name, `${appUrl}/reset-password?token=${plain}`, by.name, ROLE_LABELS[user.role]);
     return null;
