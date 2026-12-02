@@ -68,8 +68,8 @@ export function CompanyFields({ c }: { c?: Company }) {
   );
 }
 
-/** Investment fields; valuation fields change with the instrument. */
-export function RoundFields({ r, required = true }: { r?: InvestmentRound; required?: boolean }) {
+/** Investment fields; valuation fields change with the instrument. With copy, r pre-fills a new record (date left blank). */
+export function RoundFields({ r, required = true, copy = false }: { r?: InvestmentRound; required?: boolean; copy?: boolean }) {
   const [instrument, setInstrument] = useState<Instrument>(r?.instrument ?? 'equity');
   const priced = instrument === 'equity' || instrument === 'warrant' || instrument === 'other';
   const convertible = instrument === 'safe' || instrument === 'convertible_note';
@@ -86,7 +86,7 @@ export function RoundFields({ r, required = true }: { r?: InvestmentRound; requi
         </select>
       </Field>
       <Field label={`Date invested${required ? ' *' : ''}`}>
-        <input type="date" name="investment_date" required={required} defaultValue={r?.investment_date ?? ''} className={INPUT} />
+        <input type="date" name="investment_date" required={required} defaultValue={copy ? '' : r?.investment_date ?? ''} className={INPUT} />
       </Field>
       <Field label={`Amount invested${required ? ' *' : ''}`}>
         <input type="number" name="amount" min="0" step="0.01" required={required} defaultValue={num(r?.amount)} className={INPUT} placeholder="250000" />
@@ -96,7 +96,7 @@ export function RoundFields({ r, required = true }: { r?: InvestmentRound; requi
       </Field>
       <Field label="Lead investor"><input name="lead_investor" defaultValue={r?.lead_investor ?? ''} className={INPUT} /></Field>
       <Field label="Total round size"><input type="number" name="round_size" min="0" step="0.01" defaultValue={num(r?.round_size)} className={INPUT} /></Field>
-      {r && (
+      {r && !copy && (
         <Field label="Status">
           <select name="status" defaultValue={r.status} className={INPUT}>
             {ROUND_STATUSES.map(x => <option key={x} value={x}>{ROUND_STATUS_LABELS[x]}</option>)}

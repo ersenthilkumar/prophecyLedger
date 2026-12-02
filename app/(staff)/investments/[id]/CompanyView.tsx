@@ -49,7 +49,7 @@ export default function CompanyView({
   const canManage = can('investments.manage');
   const [pending, start] = useTransition();
   const [result, setResult] = useState<InvResult | null>(null);
-  const [modal, setModal] = useState<null | 'company' | 'round' | { edit: InvestmentRound }>(null);
+  const [modal, setModal] = useState<null | 'company' | 'round' | { edit: InvestmentRound } | { copy: InvestmentRound }>(null);
   const [modalError, setModalError] = useState('');
   const [formKey, setFormKey] = useState(0);
 
@@ -160,6 +160,7 @@ export default function CompanyView({
                     {canManage && (
                       <td className="px-5 py-3.5 text-right whitespace-nowrap">
                         <button type="button" onClick={() => { setModal({ edit: r }); setModalError(''); }} className="text-[13px] font-semibold text-[#1D4ED8] hover:text-[#1E3A8A] min-h-11 px-2">Edit</button>
+                        <button type="button" onClick={() => { setModal({ copy: r }); setModalError(''); }} className="text-[13px] font-semibold text-[#1D4ED8] hover:text-[#1E3A8A] min-h-11 px-2">Copy</button>
                         <button type="button" disabled={pending}
                           onClick={() => { if (confirm(`Delete the ${ROUND_LABELS[r.round]} investment of ${usd(r.amount)}?`)) act(() => deleteRoundAction(r.id)); }}
                           className="text-[13px] font-semibold text-red-700 hover:text-red-800 min-h-11 px-2 disabled:opacity-50">Delete</button>
@@ -310,13 +311,19 @@ export default function CompanyView({
 
       {(modal === 'round' || (modal && typeof modal === 'object')) && (
         <Modal
-          title={typeof modal === 'object' ? 'Edit investment' : 'Add investment'}
-          subtitle={c.name}
+          title={typeof modal === 'object' ? ('edit' in modal ? 'Edit investment' : 'Copy investment') : 'Add investment'}
+          subtitle={typeof modal === 'object' && 'copy' in modal
+            ? `${c.name} · new record based on the ${ROUND_LABELS[modal.copy.round]} investment of ${fmtDate(modal.copy.investment_date)}`
+            : c.name}
           onClose={() => setModal(null)}
         >
           <form className="space-y-5"
-            onSubmit={submitModal(fd => (typeof modal === 'object' ? updateRoundAction(modal.edit.id, fd) : addRoundAction(c.id, fd)))}>
-            <RoundFields r={typeof modal === 'object' ? modal.edit : undefined} />
+            onSubmit={submitModal(fd => (typeof modal === 'object' && 'edit' in modal ? updateRoundAction(modal.edit.id, fd) : addRoundAction(c.id, fd)))}>
+            <RoundFields
+              key={typeof modal === 'object' ? ('edit' in modal ? `e${modal.edit.id}` : `c${modal.copy.id}`) : 'new'}
+              r={typeof modal === 'object' ? ('edit' in modal ? modal.edit : modal.copy) : undefined}
+              copy={typeof modal === 'object' && 'copy' in modal}
+            />
             {modalError && <p role="alert" className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-[10px] px-3 py-2.5">{modalError}</p>}
             <div className="flex justify-end gap-3">
               <button type="button" onClick={() => setModal(null)} className={BTN_SECONDARY}>Cancel</button>
