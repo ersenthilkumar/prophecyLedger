@@ -46,6 +46,7 @@ export default async function TaxFormsPage({
       <Notice title="Database setup required">
         Run <code className="bg-slate-100 px-1 rounded text-xs">scripts/migrations/2026-12-01-tax-forms-1098.sql</code> in
         the Neon SQL Editor, then reload this page.
+        <span className="block mt-3 text-xs text-red-600 font-mono break-words">Database said: {msg}</span>
       </Notice>
     ) : (
       <Notice title="Could not load tax forms"><span className="text-red-600 font-mono break-words">{msg}</span></Notice>
