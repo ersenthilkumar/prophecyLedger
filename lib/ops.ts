@@ -244,9 +244,11 @@ export async function removePayment(paymentId: number): Promise<void> {
   await sql`DELETE FROM payments WHERE id = ${paymentId}`;
 }
 
-/** Delete several payments of one loan at once; returns the ids actually deleted. */
-export async function removePayments(paymentIds: number[], loanId: number): Promise<number[]> {
-  const rows = await sql`DELETE FROM payments WHERE id = ANY(${paymentIds}::int[]) AND loan_id = ${loanId} RETURNING id`;
+/** Delete several payments at once (restricted to one loan when loanId is given); returns the ids actually deleted. */
+export async function removePayments(paymentIds: number[], loanId: number | null): Promise<number[]> {
+  const rows = loanId == null
+    ? await sql`DELETE FROM payments WHERE id = ANY(${paymentIds}::int[]) RETURNING id`
+    : await sql`DELETE FROM payments WHERE id = ANY(${paymentIds}::int[]) AND loan_id = ${loanId} RETURNING id`;
   return rows.map(r => r.id as number);
 }
 

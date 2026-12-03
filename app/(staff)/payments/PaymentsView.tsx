@@ -1,9 +1,11 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useTransition } from 'react';
 import Link from 'next/link';
-import type { AllPayment, MissingInterestMonth } from '@/app/actions';
+import { useRouter } from 'next/navigation';
+import { deletePayments, type AllPayment, type MissingInterestMonth } from '@/app/actions';
 import { PageHeader } from '@/app/components/AppShell';
+import { usePermissions } from '@/app/components/PermissionsContext';
 
 function currency(n: number) {
   return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2 }).format(n);
@@ -30,12 +32,18 @@ function accrualChipLabel(yyyyMM: string) {
 
 const MONTH_NAMES = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 
-export default function PaymentsView({ payments, warnings }: { payments: AllPayment[]; warnings: MissingInterestMonth[] }) {
-  const [yearFilter, setYearFilter]   = useState('all');
+export default function PaymentsView({ payments, warnings, currentYear }: { payments: AllPayment[]; warnings: MissingInterestMonth[]; currentYear: string }) {
+  const router = useRouter();
+  const { can, needsApproval } = usePermissions();
+  const [yearFilter, setYearFilter]   = useState(currentYear);
   const [monthFilter, setMonthFilter] = useState('all');
   const [interestFilter, setInterestFilter] = useState('all'); // 'all' | 'none' | 'YYYY-MM'
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [banner, setBanner] = useState<{ kind: 'info' | 'pending' | 'error'; text: string } | null>(null);
+  const [isPending, startTransition] = useTransition();
 
-  const years = [...new Set(payments.map(p => p.payment_date.slice(0, 4)))].sort((a, b) => b.localeCompare(a));
+  // The current year is always offered, even before any payment is recorded in it
+  const years = [...new Set([currentYear, ...payments.map(p => p.payment_date.slice(0, 4))])].sort((a, b) => b.localeCompare(a));
 
   /* year-filtered; used to derive available months */
   const yearFiltered = yearFilter === 'all' ? payments : payments.filter(p => p.payment_date.startsWith(yearFilter));
@@ -71,6 +79,54 @@ export default function PaymentsView({ payments, warnings }: { payments: AllPaym
     return acc;
   }, {});
   const sortedMonths = Object.keys(groups).sort((a, b) => b.localeCompare(a));
+
+  /* multi-select delete: only payments shown under the current filters count as selected */
+  const canDelete        = can('payment.delete');
+  const selectedPayments = filtered.filter(p => selected.has(p.id));
+  const selectedTotal    = selectedPayments.reduce((s, p) => s + p.amount_paid, 0);
+  const allSelected      = filtered.length > 0 && selectedPayments.length === filtered.length;
+
+  function toggleSelected(id: number) {
+    setSelected(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  }
+
+  /** Select or clear a set of rows (all shown, or one month's group). */
+  function toggleRows(rows: AllPayment[]) {
+    const on = rows.every(p => selected.has(p.id));
+    setSelected(prev => {
+      const next = new Set(prev);
+      for (const p of rows) { if (on) next.delete(p.id); else next.add(p.id); }
+      return next;
+    });
+  }
+
+  function removeSelected() {
+    const n = selectedPayments.length;
+    if (n === 0) return;
+    const loans = new Set(selectedPayments.map(p => p.loan_id)).size;
+    const label = `${n} payment${n !== 1 ? 's' : ''} (${currency(selectedTotal)}) across ${loans} loan${loans !== 1 ? 's' : ''}`;
+    const approval = needsApproval('payment.delete');
+    if (!confirm(approval ? `Request reversal of ${label}? An approver must confirm it.` : `Delete ${label}? This cannot be undone.`)) return;
+    let reason: string | undefined;
+    if (approval) {
+      const r = window.prompt('Reason for reversing these payments (sent to an approver):');
+      if (r === null) return;
+      reason = r;
+    }
+    startTransition(async () => {
+      const res = await deletePayments(selectedPayments.map(p => p.id), null, reason);
+      if (!res.ok) setBanner({ kind: 'error', text: res.error ?? 'Failed to delete payments.' });
+      else {
+        setBanner({ kind: res.pending ? 'pending' : 'info', text: res.message ?? (res.pending ? 'Sent for approval.' : 'Deleted.') });
+        setSelected(new Set());
+      }
+      router.refresh();
+    });
+  }
 
   /* all-time KPIs (unaffected by filters) */
   const kpiPaid      = payments.reduce((s, p) => s + p.amount_paid, 0);
@@ -152,6 +208,40 @@ export default function PaymentsView({ payments, warnings }: { payments: AllPaym
           )}
         </div>
 
+        {banner && (
+          <div role="status" className={`flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${
+            banner.kind === 'error' ? 'bg-red-50 border-red-200 text-red-800'
+            : banner.kind === 'pending' ? 'bg-amber-50 border-amber-200 text-amber-900'
+            : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`}>
+            <span>{banner.text}</span>
+            <button type="button" onClick={() => setBanner(null)} aria-label="Dismiss" className="font-bold opacity-60 hover:opacity-100">✕</button>
+          </div>
+        )}
+
+        {canDelete && filtered.length > 0 && (
+          <div className={`sticky top-2 z-20 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-2.5 shadow-sm ${
+            selectedPayments.length > 0 ? 'bg-red-50 border-red-200' : 'bg-white border-slate-200'}`}>
+            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+              <input type="checkbox" checked={allSelected} onChange={() => toggleRows(filtered)} className="w-4 h-4 accent-[#1D4ED8]" />
+              {selectedPayments.length > 0
+                ? `${selectedPayments.length} selected · ${currency(selectedTotal)}`
+                : `Select all ${filtered.length} shown`}
+            </label>
+            {selectedPayments.length > 0 && (
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={() => setSelected(new Set())} disabled={isPending}
+                  className="text-xs font-semibold text-slate-600 hover:text-slate-900 px-3 py-2 rounded-xl disabled:opacity-50">
+                  Clear
+                </button>
+                <button type="button" onClick={removeSelected} disabled={isPending}
+                  className="text-xs font-bold text-white bg-red-600 hover:bg-red-700 px-4 py-2 rounded-xl shadow-sm disabled:opacity-50">
+                  {needsApproval('payment.delete') ? 'Request deletion' : 'Delete selected'}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* ── Monthly groups ── */}
         {payments.length === 0 ? (
           <div className="bg-white rounded-2xl border border-slate-100 shadow-sm py-24 flex flex-col items-center gap-3 text-slate-400">
@@ -200,8 +290,12 @@ export default function PaymentsView({ payments, warnings }: { payments: AllPaym
               {/* Mobile payment cards */}
               <div className="sm:hidden divide-y divide-slate-50">
                 {rows.map(p => (
-                  <div key={p.id} className="px-4 py-4">
+                  <div key={p.id} className={`px-4 py-4 ${selected.has(p.id) ? 'bg-indigo-50/50' : ''}`}>
                     <div className="flex items-start justify-between gap-3">
+                      {canDelete && (
+                        <input type="checkbox" checked={selected.has(p.id)} onChange={() => toggleSelected(p.id)}
+                          aria-label={`Select payment of ${p.payment_date}, ${p.loan_number}`} className="w-4 h-4 mt-0.5 shrink-0 accent-[#1D4ED8]" />
+                      )}
                       <div className="flex-1 min-w-0">
                         <div className="flex flex-wrap items-center gap-2 mb-1">
                           <span className="text-xs font-semibold text-slate-700">{p.payment_date}</span>
@@ -228,6 +322,12 @@ export default function PaymentsView({ payments, warnings }: { payments: AllPaym
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-slate-50">
+                      {canDelete && (
+                        <th scope="col" className="pl-5 py-3 w-8">
+                          <input type="checkbox" checked={rows.every(p => selected.has(p.id))} onChange={() => toggleRows(rows)}
+                            aria-label={`Select all payments in ${monthLabel(month)}`} className="w-4 h-4 accent-[#1D4ED8]" />
+                        </th>
+                      )}
                       {['Date', 'Borrower', 'Loan #', 'Amount Paid', 'Principal', 'Interest', 'Interest For', 'Late Fee', 'Notes'].map(h => (
                         <th key={h} className="text-left text-[10.5px] font-bold text-slate-400 uppercase tracking-[0.08em] px-5 py-3 whitespace-nowrap">{h}</th>
                       ))}
@@ -235,7 +335,13 @@ export default function PaymentsView({ payments, warnings }: { payments: AllPaym
                   </thead>
                   <tbody>
                     {rows.map((p, idx) => (
-                      <tr key={p.id} className={`group transition-colors hover:bg-indigo-50/40 ${idx < rows.length - 1 ? 'border-b border-slate-50' : ''}`}>
+                      <tr key={p.id} className={`group transition-colors hover:bg-indigo-50/40 ${selected.has(p.id) ? 'bg-indigo-50/50' : ''} ${idx < rows.length - 1 ? 'border-b border-slate-50' : ''}`}>
+                        {canDelete && (
+                          <td className="pl-5 py-3.5">
+                            <input type="checkbox" checked={selected.has(p.id)} onChange={() => toggleSelected(p.id)}
+                              aria-label={`Select payment of ${p.payment_date}, ${p.loan_number}`} className="w-4 h-4 accent-[#1D4ED8]" />
+                          </td>
+                        )}
                         <td className="px-5 py-3.5 text-slate-700 font-semibold whitespace-nowrap text-xs">{p.payment_date}</td>
                         <td className="px-5 py-3.5 font-bold text-slate-800 whitespace-nowrap">{p.first_name} {p.last_name}</td>
                         <td className="px-5 py-3.5">

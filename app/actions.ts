@@ -633,8 +633,11 @@ export async function deletePayment(paymentId: number, loanId: number, reason?: 
   }
 }
 
-/** Delete several payments of one loan; when approval is required, one request covers them all. */
-export async function deletePayments(paymentIds: number[], loanId: number, reason?: string): Promise<ActionResult> {
+/**
+ * Delete several payments, either on one loan (loanId) or across loans (loanId null, from All Payments).
+ * When approval is required, one request covers them all.
+ */
+export async function deletePayments(paymentIds: number[], loanId: number | null, reason?: string): Promise<ActionResult> {
   try {
     const g = await gate('payment.delete');
     if ('denied' in g) return { ok: false, error: g.denied };
@@ -648,20 +651,27 @@ export async function deletePayments(paymentIds: number[], loanId: number, reaso
              p.interest_amount::float AS interest_amount, p.late_fee::float AS late_fee,
              TO_CHAR(p.interest_month, 'YYYY-MM') AS interest_month, p.notes
       FROM payments p JOIN loans l ON l.id = p.loan_id
-      WHERE p.id = ANY(${ids}::int[]) AND p.loan_id = ${loanId}
+      WHERE p.id = ANY(${ids}::int[])
       ORDER BY p.payment_date
     `;
-    if (rows.length !== ids.length) return { ok: false, error: 'Some selected payments were not found on this loan. Reload and try again.' };
+    if (rows.length !== ids.length || (loanId != null && rows.some(r => r.loan_id !== loanId))) {
+      return { ok: false, error: 'Some selected payments were not found. Reload and try again.' };
+    }
     const total = rows.reduce((s, r) => s + (r.amount_paid as number), 0);
-    const loanNumber = rows[0].loan_number as string;
+    const loanIds = [...new Set(rows.map(r => r.loan_id as number))];
+    const oneLoan = loanIds.length === 1 ? loanIds[0] : null;
+    const loanNumbers = [...new Set(rows.map(r => r.loan_number as string))];
     const n = rows.length;
 
     if (g.mode === 'request') {
       const id = await createApprovalRequest({
-        type: 'payment.delete', requester: g.user, loanId, reason, amount: total,
-        summary: `Reverse ${n} payment${n !== 1 ? 's' : ''} totaling ${usd(total)} · ${loanNumber}`,
-        changes: rows.map(r => ({ field: `Payment ${r.payment_date}`, before: `Posted ${usd(r.amount_paid as number)}`, after: 'Deleted' })),
-        payload: { kind: 'payment.delete', paymentId: ids[0], paymentIds: ids, loanId },
+        type: 'payment.delete', requester: g.user, loanId: oneLoan, reason, amount: total,
+        summary: `Reverse ${n} payment${n !== 1 ? 's' : ''} totaling ${usd(total)} · ${oneLoan ? loanNumbers[0] : `${loanNumbers.length} loans`}`,
+        changes: rows.map(r => ({
+          field: `Payment ${r.payment_date}${oneLoan ? '' : ` · ${r.loan_number}`}`,
+          before: `Posted ${usd(r.amount_paid as number)}`, after: 'Deleted',
+        })),
+        payload: { kind: 'payment.delete', paymentId: ids[0], paymentIds: ids, loanId: oneLoan ?? undefined },
       });
       return pendingResult(id);
     }
@@ -669,12 +679,13 @@ export async function deletePayments(paymentIds: number[], loanId: number, reaso
     const deleted = await removePayments(ids, loanId);
     for (const r of rows.filter(r => deleted.includes(r.id as number))) {
       await audit({
-        actor: g.user, action: 'payment.deleted', entityType: 'payment', entityId: r.id as number, loanId,
-        summary: `Deleted payment ${usd(r.amount_paid as number)} on ${r.payment_date} · ${loanNumber} (bulk delete of ${n})`,
+        actor: g.user, action: 'payment.deleted', entityType: 'payment', entityId: r.id as number, loanId: r.loan_id as number,
+        summary: `Deleted payment ${usd(r.amount_paid as number)} on ${r.payment_date} · ${r.loan_number} (bulk delete of ${n})`,
         details: { snapshot: r },
       });
     }
-    revalidatePath(`/loans/${loanId}`);
+    for (const id of loanIds) revalidatePath(`/loans/${id}`);
+    revalidatePath('/payments');
     return { ok: true, message: `Deleted ${deleted.length} payment${deleted.length !== 1 ? 's' : ''}.` };
   } catch (err) {
     return fail(err);

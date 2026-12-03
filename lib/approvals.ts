@@ -113,8 +113,8 @@ async function execute(payload: Payload, approver: CurrentUser, requesterName: s
       await applyPaymentEdit(payload.paymentId, payload.fields);
       return { text: 'Applied payment edit', entityId: payload.paymentId };
     case 'payment.delete':
-      if (payload.paymentIds?.length && payload.loanId) {
-        const ids = await removePayments(payload.paymentIds, payload.loanId);
+      if (payload.paymentIds?.length) {
+        const ids = await removePayments(payload.paymentIds, payload.loanId ?? null);
         return { text: `Deleted ${ids.length} payment${ids.length !== 1 ? 's' : ''}`, entityId: payload.paymentId, loanId: payload.loanId };
       }
       await removePayment(payload.paymentId);
