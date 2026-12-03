@@ -10,10 +10,18 @@ import {
 import type { LoanRecord, Payment, ActionResult } from '@/app/actions';
 import type { AuditEntry } from '@/lib/audit';
 import { usePermissions } from '@/app/components/PermissionsContext';
+import { SortableHeader, sortRows, useSort } from '@/app/components/SortableHeader';
 import { interestOwed, interestForMonth, monthKey, monthLabel, todayYMD } from '@/lib/interest';
 
 const STATUSES = ['application', 'in_review', 'approved', 'active', 'paid_off', 'defaulted'] as const;
 const DEFAULT_LATE_FEE = 50;
+
+type PaySortKey = 'no' | 'date' | 'amount' | 'principal' | 'interest' | 'month' | 'fee' | 'balance' | 'notes';
+const PAY_COLUMNS: { key: PaySortKey; label: string }[] = [
+  { key: 'no', label: '#' }, { key: 'date', label: 'Date' }, { key: 'amount', label: 'Amount Paid' },
+  { key: 'principal', label: 'Principal' }, { key: 'interest', label: 'Interest' }, { key: 'month', label: 'Interest For' },
+  { key: 'fee', label: 'Late Fee' }, { key: 'balance', label: 'Balance After' }, { key: 'notes', label: 'Notes' },
+];
 /** Payments dated after this day of the month may carry a late fee. */
 const LATE_AFTER_DAY = 5;
 
@@ -118,6 +126,22 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
   const filteredPrincipal = filteredPayments.reduce((s, p) => s + p.principal_amount, 0);
   const filteredInterest  = filteredPayments.reduce((s, p) => s + p.interest_amount, 0);
   const filteredLateFees  = filteredPayments.reduce((s, p) => s + p.late_fee, 0);
+
+  // Payment number follows recording order (payments arrive oldest first); the table shows newest first by default
+  const paymentNo = new Map(payments.map((p, i) => [p.id, i + 1]));
+  const { sortKey, sortDir, toggleSort } = useSort<PaySortKey>('date', 'desc');
+  const sortedPayments = sortRows(filteredPayments, sortKey, sortDir, {
+    no: p => paymentNo.get(p.id),
+    // Same-day payments keep their recording order
+    date: p => `${p.payment_date}#${String(paymentNo.get(p.id)).padStart(6, '0')}`,
+    amount: p => p.amount_paid,
+    principal: p => p.principal_amount,
+    interest: p => p.interest_amount,
+    month: p => p.interest_month,
+    fee: p => p.late_fee,
+    balance: p => p.balance_after,
+    notes: p => p.notes,
+  });
 
   const [amtInput, setAmtInput]        = useState('');
   const [principalInput, setPrincipal] = useState('');
@@ -351,7 +375,7 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
 
   return (
     <div>
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-7 space-y-5">
+      <main className="max-w-[1600px] mx-auto px-4 sm:px-6 py-7 space-y-5">
 
         <nav aria-label="Breadcrumb" className="text-[13px] text-slate-600">
           <Link href="/" className="text-[#1D4ED8] hover:text-[#1E3A8A]">Portfolio</Link>
@@ -638,7 +662,7 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
                   </label>
                 )}
                 <div className="divide-y divide-slate-50">
-                  {filteredPayments.map((p, idx) => (
+                  {sortedPayments.map(p => (
                     <div key={p.id} className={`px-4 py-4 ${selected.has(p.id) ? 'bg-indigo-50/50' : ''}`}>
                       <div className="flex items-start justify-between gap-3">
                         {canDelete && (
@@ -647,7 +671,7 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
                         )}
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-2 mb-1">
-                            <span className="text-[11px] font-bold text-slate-400">#{idx + 1}</span>
+                            <span className="text-[11px] font-bold text-slate-400">#{paymentNo.get(p.id)}</span>
                             <span className="text-sm font-semibold text-slate-700">{p.payment_date}</span>
                           </div>
                           <p className="text-lg font-black text-slate-900">{currency(p.amount_paid)}</p>
@@ -703,9 +727,11 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
                         aria-label="Select all payments" className="w-4 h-4 accent-[#1D4ED8]" />
                     </th>
                   )}
-                  {['#', 'Date', 'Amount Paid', 'Principal', 'Interest', 'Interest For', 'Late Fee', 'Balance After', 'Notes', ''].map(h => (
-                    <th key={h} className="text-left text-[10.5px] font-bold text-slate-400 uppercase tracking-[0.08em] px-5 py-3.5 whitespace-nowrap">{h}</th>
+                  {PAY_COLUMNS.map(c => (
+                    <SortableHeader key={c.key} label={c.label} sortKey={c.key} activeKey={sortKey} dir={sortDir}
+                      onSort={toggleSort} className="px-4 py-3.5 text-xs" />
                   ))}
+                  <th scope="col" className="px-4 py-3.5"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -727,24 +753,24 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
                       <p className="text-sm text-slate-400">No payments in {yearFilter}.</p>
                     </td>
                   </tr>
-                ) : filteredPayments.map((p, idx) => (
-                  <tr key={p.id} className={`group transition-colors hover:bg-indigo-50/40 ${selected.has(p.id) ? 'bg-indigo-50/50' : ''} ${idx < filteredPayments.length - 1 ? 'border-b border-slate-50' : ''}`}>
+                ) : sortedPayments.map((p, idx) => (
+                  <tr key={p.id} className={`group transition-colors hover:bg-indigo-50/40 ${selected.has(p.id) ? 'bg-indigo-50/50' : ''} ${idx < sortedPayments.length - 1 ? 'border-b border-slate-50' : ''}`}>
                     {canDelete && (
                       <td className="pl-5 py-4">
                         <input type="checkbox" checked={selected.has(p.id)} onChange={() => toggleSelected(p.id)}
                           aria-label={`Select payment of ${p.payment_date}`} className="w-4 h-4 accent-[#1D4ED8]" />
                       </td>
                     )}
-                    <td className="px-5 py-4 text-xs font-bold text-slate-400">{idx + 1}</td>
-                    <td className="px-5 py-4 text-slate-700 font-semibold whitespace-nowrap">{p.payment_date}</td>
-                    <td className="px-5 py-4 font-bold text-slate-900 whitespace-nowrap">{currency(p.amount_paid)}</td>
-                    <td className="px-5 py-4 text-emerald-700 font-semibold whitespace-nowrap">{currency(p.principal_amount)}</td>
-                    <td className="px-5 py-4 text-amber-700 font-semibold whitespace-nowrap">{currency(p.interest_amount)}</td>
-                    <td className="px-5 py-4 text-slate-600 text-xs font-semibold whitespace-nowrap">{p.interest_month ? shortMonth(p.interest_month) : <span className="text-slate-300">—</span>}</td>
-                    <td className="px-5 py-4 text-red-500 font-semibold whitespace-nowrap">{p.late_fee > 0 ? currency(p.late_fee) : <span className="text-slate-300">—</span>}</td>
-                    <td className="px-5 py-4 font-bold text-indigo-700 whitespace-nowrap">{currency(p.balance_after)}</td>
-                    <td className="px-5 py-4 text-slate-400 max-w-[160px] truncate text-xs">{p.notes || <span className="text-slate-200">—</span>}</td>
-                    <td className="px-5 py-4 text-right">
+                    <td className="px-4 py-4 text-xs font-bold text-slate-400">{paymentNo.get(p.id)}</td>
+                    <td className="px-4 py-4 text-slate-700 font-semibold whitespace-nowrap">{p.payment_date}</td>
+                    <td className="px-4 py-4 font-bold text-slate-900 whitespace-nowrap">{currency(p.amount_paid)}</td>
+                    <td className="px-4 py-4 text-emerald-700 font-semibold whitespace-nowrap">{currency(p.principal_amount)}</td>
+                    <td className="px-4 py-4 text-amber-700 font-semibold whitespace-nowrap">{currency(p.interest_amount)}</td>
+                    <td className="px-4 py-4 text-slate-600 text-xs font-semibold whitespace-nowrap">{p.interest_month ? shortMonth(p.interest_month) : <span className="text-slate-300">—</span>}</td>
+                    <td className="px-4 py-4 text-red-500 font-semibold whitespace-nowrap">{p.late_fee > 0 ? currency(p.late_fee) : <span className="text-slate-300">—</span>}</td>
+                    <td className="px-4 py-4 font-bold text-indigo-700 whitespace-nowrap">{currency(p.balance_after)}</td>
+                    <td className="px-4 py-4 text-slate-400 max-w-[280px] truncate text-xs">{p.notes || <span className="text-slate-200">—</span>}</td>
+                    <td className="px-4 py-4 text-right">
                       <div className="flex items-center justify-end gap-3">
                         {can('payment.edit') && (
                           <button disabled={isPending}
