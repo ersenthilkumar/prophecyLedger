@@ -103,8 +103,8 @@ function balanceBefore(loan: LoanTerms, payments: PaymentLike[], dateExclusive: 
 /**
  * All interest owed as of `paymentDate`. Accrues every month from origination (or the month before the
  * first payment, if origination is unknown). Interest tagged with an `interest_month` is applied to that
- * month; untagged interest (and any excess) is applied oldest-month-first, so missed months carry
- * forward. Small residuals (≤ max($1, 3%)) — e.g. from older payments recorded
+ * month; untagged interest is applied to the month before its payment date. Any excess is applied
+ * oldest-month-first. Small residuals (≤ max($1, 3%)) — e.g. from older payments recorded
  * at rate/12 — are not treated as arrears.
  */
 export function interestOwed(
@@ -154,12 +154,15 @@ export function interestOwed(
     };
   }
 
-  // Interest tagged to a month pays that month first; untagged interest and any excess go to a pool
+  // Interest pays its tagged month first; an untagged payment pays the month before its payment date
+  // (interest for M is collected in M+1). Any excess goes to a pool.
   const tagged = new Map<string, number>();
   let pool = 0;
   for (const p of payments) {
     if (p.payment_date > paymentDate) continue;
-    if (p.interest_month) tagged.set(p.interest_month, (tagged.get(p.interest_month) ?? 0) + p.interest_amount);
+    const d = parseYMD(p.payment_date);
+    const key = p.interest_month || (d ? monthKey(new Date(d.getFullYear(), d.getMonth() - 1, 1)) : '');
+    if (key) tagged.set(key, (tagged.get(key) ?? 0) + p.interest_amount);
     else pool += p.interest_amount;
   }
   const targets = accruing ? [...all, accruing] : all;
