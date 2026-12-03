@@ -84,7 +84,7 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
   const formRef = useRef<HTMLFormElement>(null);
 
   const [showEdit, setShowEdit]   = useState(false);
-  const [showBorrower, setShowBorrower] = useState(false);
+  const [showDetails, setShowDetails] = useState(false);
   const [editTab, setEditTab]     = useState<'borrower' | 'loan'>('borrower');
   const [editError, setEditError] = useState('');
 
@@ -390,23 +390,29 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
 
         {/* ── Loan Detail Card ── */}
         <div className="bg-white rounded-[14px] border border-slate-200 overflow-hidden">
+          <button type="button" onClick={() => setShowDetails(v => !v)} aria-expanded={showDetails} aria-controls="loan-details"
+            className="w-full flex items-center justify-between gap-3 px-6 py-4 text-left hover:bg-slate-50 transition-colors">
+            <span>
+              <span className="block text-sm font-bold text-slate-900">Borrower, property &amp; loan details</span>
+              {!showDetails && <span className="block text-xs text-slate-500 mt-0.5">Hidden · contact details, SSN, property and loan terms</span>}
+            </span>
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-[#1D4ED8] shrink-0">
+              {showDetails ? 'Hide' : 'Show'}
+              <svg className={`w-3.5 h-3.5 transition-transform ${showDetails ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M19 9l-7 7-7-7" />
+              </svg>
+            </span>
+          </button>
 
           {/* detail sections */}
-          <div className="p-6 space-y-6">
+          {showDetails && (
+          <div id="loan-details" className="p-6 space-y-6 border-t border-slate-100">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
 
               {/* Borrower Information */}
               <div>
-                <button type="button" onClick={() => setShowBorrower(v => !v)} aria-expanded={showBorrower} aria-controls="borrower-info"
-                  className="flex items-center gap-1.5 mb-3 text-[10.5px] font-bold text-slate-400 hover:text-slate-600 uppercase tracking-[0.1em] transition-colors">
-                  Borrower Information
-                  <span className="normal-case tracking-normal font-semibold text-[#1D4ED8]">{showBorrower ? 'Hide' : 'Show'}</span>
-                  <svg className={`w-3 h-3 text-[#1D4ED8] transition-transform ${showBorrower ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M19 9l-7 7-7-7" />
-                  </svg>
-                </button>
-                {showBorrower ? (
-                <div id="borrower-info" className="space-y-3">
+                <p className="text-[10.5px] font-bold text-slate-400 uppercase tracking-[0.1em] mb-3">Borrower Information</p>
+                <div className="space-y-3">
                   <DR label="Borrower"      value={`${loan.first_name} ${loan.last_name}`} />
                   <DR label="Co-Borrower"   value={loan.coborrower_first_name ? `${loan.coborrower_first_name} ${loan.coborrower_last_name ?? ''}`.trim() : '—'} />
                   <DR label="Email"         value={loan.email} />
@@ -415,9 +421,6 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
                   <DR label="SSN"           value={loan.ssn ? `***-**-${loan.ssn.slice(-4)}` : '—'} />
                   <DR label="Address"       value={[loan.borrower_address, loan.borrower_city, loan.borrower_state, loan.borrower_zip].filter(Boolean).join(', ')} />
                 </div>
-                ) : (
-                  <p id="borrower-info" className="text-xs text-slate-400">Hidden · contact details, date of birth and SSN</p>
-                )}
               </div>
 
               {/* Property Details */}
@@ -488,6 +491,7 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
             </div>
             )}
           </div>
+          )}
         </div>
 
         {/* ── KPI row ── */}
