@@ -5,8 +5,8 @@ import { sql } from './db';
 import { audit, type Change } from './audit';
 import { requireAllow, type CurrentUser } from './authz';
 import {
-  applyLoanTerms, applyPaymentEdit, createLoan, insertPayment, removePayment,
-  setLoanStatus, waiveLateFee, usd, type Fields,
+  applyLoanTerms, applyPaymentEdit, createLoan, insertPayment, insertPayments, removePayment, splitPaymentFields,
+  setLoanStatus, waiveLateFee, usd, type Fields, type MonthSplit,
 } from './ops';
 
 export type ApprovalType =
@@ -48,7 +48,7 @@ type Payload =
   | { kind: 'loan.create'; fields: Fields }
   | { kind: 'loan.edit_terms'; loanId: number; fields: Fields }
   | { kind: 'loan.status'; loanId: number; status: string }
-  | { kind: 'payment.record'; fields: Fields; waivedFee: number }
+  | { kind: 'payment.record'; fields: Fields; waivedFee: number; split?: MonthSplit[] }
   | { kind: 'payment.waive_fee'; paymentId: number; amount: number }
   | { kind: 'payment.edit'; paymentId: number; fields: Fields }
   | { kind: 'payment.delete'; paymentId: number };
@@ -102,8 +102,9 @@ async function execute(payload: Payload, approver: CurrentUser, requesterName: s
         const note = `Late fee waived (${usd(payload.waivedFee)}) · approved by ${approver.name}`;
         f.notes = f.notes?.trim() ? `${f.notes.trim()} · ${note}` : note;
       }
-      const id = await insertPayment(f);
-      return { text: `Recorded payment ${usd(parseFloat(f.amount_paid) || 0)} (requested by ${requesterName})`, entityId: id, loanId: parseInt(f.loan_id) };
+      const ids = payload.split?.length ? await insertPayments(splitPaymentFields(f, payload.split)) : [await insertPayment(f)];
+      const parts = ids.length > 1 ? `, split into ${ids.length} payments for ${payload.split!.map(x => x.month).join(', ')}` : '';
+      return { text: `Recorded payment ${usd(parseFloat(f.amount_paid) || 0)}${parts} (requested by ${requesterName})`, entityId: ids[0], loanId: parseInt(f.loan_id) };
     }
     case 'payment.waive_fee':
       await waiveLateFee(payload.paymentId, `Late fee waived (${usd(payload.amount)}) · requested by ${requesterName}, approved by ${approver.name}`);

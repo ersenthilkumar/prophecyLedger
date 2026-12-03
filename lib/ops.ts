@@ -160,14 +160,70 @@ export async function removeLoan(loanId: number): Promise<void> {
   ]);
 }
 
-export async function insertPayment(f: Fields): Promise<number> {
-  const [row] = await sql`
+function insertPaymentQuery(f: Fields) {
+  return sql`
     INSERT INTO payments (loan_id, payment_date, amount_paid, principal_amount, interest_amount, late_fee, interest_month, notes)
     VALUES (${parseInt(s(f, 'loan_id'))}, ${s(f, 'payment_date')}, ${n(f, 'amount_paid')}, ${n(f, 'principal_amount')},
             ${n(f, 'interest_amount')}, ${n(f, 'late_fee')}, ${monthParam(f)}, ${optStr(f, 'notes')})
     RETURNING id
   `;
+}
+
+export async function insertPayment(f: Fields): Promise<number> {
+  const [row] = await insertPaymentQuery(f);
   return row.id as number;
+}
+
+/** Several payment rows in one transaction (a deposit split across interest months). Returns ids in order. */
+export async function insertPayments(list: Fields[]): Promise<number[]> {
+  const results = await sql.transaction(list.map(insertPaymentQuery));
+  return results.map(rows => (rows as Record<string, unknown>[])[0].id as number);
+}
+
+export type MonthSplit = { month: string; interest: number };
+
+/** Parse the multi-month split sent by the payment form: [{ month: 'YYYY-MM', interest }], oldest first. */
+export function parseSplit(raw: string | undefined): MonthSplit[] | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as unknown;
+    if (!Array.isArray(v)) return null;
+    const out = v
+      .filter((x): x is MonthSplit => !!x && typeof x.month === 'string' && /^\d{4}-\d{2}$/.test(x.month) && Number.isFinite(Number(x.interest)))
+      .map(x => ({ month: x.month, interest: Math.round(Number(x.interest) * 100) / 100 }))
+      .sort((a, b) => a.month.localeCompare(b.month));
+    return new Set(out.map(x => x.month)).size === out.length && out.length > 1 ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+/** One deposit → one payment row per interest month. The late fee goes on the first row, principal on the last. */
+export function splitPaymentFields(f: Fields, split: MonthSplit[]): Fields[] {
+  const fee = n(f, 'late_fee');
+  const principal = n(f, 'principal_amount');
+  const labels = split.map(x => x.month).join(', ');
+  const rows = split.map((x, i) => {
+    const rowFee = i === 0 ? fee : 0;
+    const rowPrincipal = i === split.length - 1 ? principal : 0;
+    const part = `Part ${i + 1} of ${split.length} of one deposit (interest for ${labels})`;
+    return {
+      ...f,
+      interest_month: x.month,
+      interest_amount: x.interest.toFixed(2),
+      late_fee: rowFee.toFixed(2),
+      principal_amount: rowPrincipal.toFixed(2),
+      amount_paid: (x.interest + rowFee + rowPrincipal).toFixed(2),
+      notes: s(f, 'notes') ? `${s(f, 'notes')} · ${part}` : part,
+    };
+  });
+  // Rows must add up to the amount actually received; any difference stays on the last row.
+  const gap = Math.round((n(f, 'amount_paid') - rows.reduce((t, r) => t + n(r, 'amount_paid'), 0)) * 100) / 100;
+  if (gap !== 0) {
+    const last = rows[rows.length - 1];
+    last.amount_paid = (n(last, 'amount_paid') + gap).toFixed(2);
+  }
+  return rows;
 }
 
 export async function applyPaymentEdit(paymentId: number, f: Fields): Promise<void> {

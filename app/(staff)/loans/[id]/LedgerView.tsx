@@ -113,11 +113,16 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
   const [payDate, setPayDate]          = useState(today);
 
   const [interestMonth, setInterestMonth] = useState('');
+  // Further months paid by the same deposit (the form saves one payment per month)
+  const [extraMonths, setExtraMonths]     = useState<string[]>([]);
   const [monthTouched, setMonthTouched]   = useState(false);
 
   const owed        = interestOwed(payDate, loan, payments);
+  const selectedMonths = [interestMonth, ...extraMonths].filter(Boolean);
+  const multiMonth  = selectedMonths.length > 1;
   const monthInfo   = interestMonth ? interestForMonth(interestMonth, payDate, loan, payments) : null;
-  const interestDue = monthInfo?.due ?? 0;
+  const monthInfos  = multiMonth ? selectedMonths.map(m => ({ month: m, info: interestForMonth(m, payDate, loan, payments) })) : [];
+  const interestDue = multiMonth ? sumDue(selectedMonths, payDate) : monthInfo?.due ?? 0;
   // Interest-only loans pay exactly the accrued interest, which varies with days in the month
   const suggestedAmount = isInterestOnly && monthInfo ? interestDue : suggestedMonthly;
 
@@ -125,11 +130,29 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
     return month ? interestForMonth(month, date, loan, payments)?.due ?? 0 : 0;
   }
 
+  function sumDue(months: string[], date: string) {
+    return months.reduce((t, m) => t + dueFor(m, date), 0);
+  }
+
+  /** Select several interest months at once; the oldest becomes the primary month. */
+  function setSelection(months: string[]) {
+    const list = [...new Set(months)].sort();
+    setInterestMonth(list[0] ?? '');
+    setExtraMonths(list.slice(1));
+    setMonthTouched(true);
+    splitAmount(amtInput, sumDue(list, payDate));
+  }
+
+  function toggleMonth(month: string) {
+    setSelection(selectedMonths.includes(month) ? selectedMonths.filter(m => m !== month) : [...selectedMonths, month]);
+  }
+
   function openAddPayment() {
     // Reset the form; default to the oldest unpaid month and pre-fill its accrued interest
     const month = defaultInterestMonth(today, loan, payments);
     setPayDate(today);
     setInterestMonth(month);
+    setExtraMonths([]);
     setMonthTouched(false);
     setAmtInput('');
     setPrincipal('');
@@ -142,6 +165,7 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
 
   function handleMonthChange(month: string) {
     setInterestMonth(month);
+    setExtraMonths([]);
     setMonthTouched(true);
     splitAmount(amtInput, dueFor(month, payDate));
   }
@@ -173,6 +197,7 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
   function handleDateChange(val: string) {
     setPayDate(val);
     // Follow the payment date unless the user picked a month themselves
+    if (multiMonth) { splitAmount(amtInput, sumDue(selectedMonths, val)); return; }
     const month = monthTouched ? interestMonth : defaultInterestMonth(val, loan, payments);
     setInterestMonth(month);
     splitAmount(amtInput, dueFor(month, val));
@@ -189,6 +214,17 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
       // The server applies the waiver now or sends it for approval, and writes the note
       fd.set('late_fee', '0');
       fd.set('late_fee_waived', String(waivedFee));
+    }
+    if (multiMonth) {
+      // Spread the interest across the months oldest-first; anything beyond the total due stays on the last month
+      let left = Math.round((parseFloat(interestInput) || 0) * 100) / 100;
+      const split = selectedMonths.map((m, i) => {
+        const take = i === selectedMonths.length - 1 ? left : Math.min(left, Math.round(dueFor(m, payDate) * 100) / 100);
+        left = Math.round((left - take) * 100) / 100;
+        return { month: m, interest: take };
+      });
+      fd.set('interest_month', selectedMonths[0]);
+      fd.set('interest_split', JSON.stringify(split));
     }
     startTransition(async () => {
       const res = await addPayment(fd);
@@ -784,7 +820,7 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-500 mb-1.5">Interest For (month)</label>
+                <label className="block text-xs font-bold text-slate-500 mb-1.5">Interest For (month){multiMonth && <span className="ml-1 text-amber-700">+ {extraMonths.map(shortMonth).join(", ")}</span>}</label>
                 <input type="month" name="interest_month" defaultValue={editingPayment.interest_month ?? ''}
                   className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent transition-all" />
               </div>
@@ -867,7 +903,7 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-slate-500 mb-1.5">Interest For (month)</label>
+                  <label className="block text-xs font-bold text-slate-500 mb-1.5">Interest For (month){multiMonth && <span className="ml-1 text-amber-700">+ {extraMonths.map(shortMonth).join(", ")}</span>}</label>
                   <input type="month" name="interest_month"
                     value={interestMonth} onChange={e => handleMonthChange(e.target.value)}
                     className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent transition-all" />
@@ -875,13 +911,28 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
                 <div>
                   <label className="block text-xs font-bold text-slate-500 mb-1.5">Accrued Interest ($)</label>
                   <div className="w-full border border-amber-200 bg-amber-50/60 rounded-xl px-3.5 py-2.5 text-sm font-bold text-amber-900">
-                    {monthInfo ? currency(monthInfo.accrued) : '—'}
+                    {multiMonth
+                      ? currency(monthInfos.reduce((t, x) => t + (x.info?.accrued ?? 0), 0))
+                      : monthInfo ? currency(monthInfo.accrued) : '—'}
                   </div>
                 </div>
               </div>
               {monthInfo && (
                 <div className="rounded-xl border border-amber-200 bg-amber-50/60 px-3.5 py-2.5 space-y-1 text-xs">
-                  {monthInfo.notStarted ? (
+                  {multiMonth ? (
+                    <>
+                      {monthInfos.map(({ month, info }) => (
+                        <AccrualRow key={month}
+                          label={`${shortMonth(month)}${info ? ` · ${info.days} days · accrued ${currency(info.accrued)}${info.paid > 0 ? ` − ${currency(info.paid)} recorded` : ''}` : ''}`}
+                          value={currency(info?.due ?? 0)} />
+                      ))}
+                      <div className="flex items-center justify-between pt-1.5 mt-1 border-t border-amber-200">
+                        <span className="font-bold text-amber-900">Interest due for {selectedMonths.length} months</span>
+                        <span className="font-black text-amber-900">{currency(interestDue)}</span>
+                      </div>
+                      <p className="text-amber-800/70">Saved as {selectedMonths.length} payments, one per month, so each month shows as paid.</p>
+                    </>
+                  ) : monthInfo.notStarted ? (
                     <p className="text-amber-800/70">Loan had not originated in {monthLabel(interestMonth)} — no interest accrued.</p>
                   ) : (
                     <>
@@ -907,16 +958,24 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
                   )}
                   {owed && owed.periods.length > 0 && (
                     <div className="pt-2 mt-1 border-t border-amber-200">
-                      <p className="text-amber-800/70 mb-1.5">
-                        Unpaid months · {currency(owed.totalDue)} total past due
-                      </p>
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <p className="text-amber-800/70">
+                          Unpaid months · {currency(owed.totalDue)} total past due · tap to select one or more
+                        </p>
+                        {owed.periods.length > 1 && (
+                          <button type="button" onClick={() => setSelection(owed.periods.map(p => monthKey(p.periodStart)))}
+                            className="shrink-0 text-[11px] font-bold text-amber-900 underline hover:text-amber-700">
+                            Select all
+                          </button>
+                        )}
+                      </div>
                       <div className="flex flex-wrap gap-1.5">
                         {owed.periods.map(p => {
                           const key = monthKey(p.periodStart);
                           return (
-                            <button key={key} type="button" onClick={() => handleMonthChange(key)}
+                            <button key={key} type="button" onClick={() => toggleMonth(key)} aria-pressed={selectedMonths.includes(key)}
                               className={`px-2 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
-                                key === interestMonth
+                                selectedMonths.includes(key)
                                   ? 'bg-amber-600 text-white border-amber-600'
                                   : 'bg-white text-amber-800 border-amber-200 hover:border-amber-400'
                               }`}>

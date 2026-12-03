@@ -7,7 +7,8 @@ import { audit, diff, getAuditLog, type AuditEntry } from '@/lib/audit';
 import { createApprovalRequest } from '@/lib/approvals';
 import {
   applyBorrower, applyLoanTerms, applyPaymentEdit, createLoan, fdToFields, getBorrowerRow, getLoanLabel,
-  getLoanTerms, getPaymentRow, insertPayment, removeLoan, removePayment, setLoanStatus,
+  getLoanTerms, getPaymentRow, insertPayment, insertPayments, parseSplit, removeLoan, removePayment, setLoanStatus,
+  splitPaymentFields,
   BORROWER_LABELS, LOAN_TERM_LABELS, PAYMENT_LABELS, usd, type Fields,
 } from '@/lib/ops';
 
@@ -496,11 +497,21 @@ export async function addPayment(formData: FormData): Promise<ActionResult> {
     const reason = takeReason(f);
     const waived = parseFloat(f.late_fee_waived ?? '') || 0;
     delete f.late_fee_waived;
+    const split = parseSplit(f.interest_split);
+    delete f.interest_split;
+    if (split) {
+      const total = split.reduce((t, x) => t + x.interest, 0);
+      if (Math.abs(total - (parseFloat(f.interest_amount) || 0)) > 0.01) {
+        return { ok: false, error: 'The interest split across months does not add up to the interest amount. Reselect the months and try again.' };
+      }
+      f.interest_month = split[0].month;
+    }
     const loanId = parseInt(f.loan_id);
     const label = await getLoanLabel(loanId);
     if (!label) return { ok: false, error: 'Loan not found.' };
     const amount = parseFloat(f.amount_paid) || 0;
-    const what = `${usd(amount)} on ${f.payment_date}${f.interest_month ? ` · interest for ${f.interest_month}` : ''}`;
+    const months = split ? split.map(x => x.month).join(', ') : f.interest_month;
+    const what = `${usd(amount)} on ${f.payment_date}${months ? ` · interest for ${months}` : ''}`;
 
     if (g.mode === 'request') {
       const id = await createApprovalRequest({
@@ -510,9 +521,10 @@ export async function addPayment(formData: FormData): Promise<ActionResult> {
           { field: 'Payment date', before: '—', after: f.payment_date || '—' },
           { field: 'Amount paid', before: '—', after: usd(amount) },
           { field: 'Interest / principal', before: '—', after: `${usd(parseFloat(f.interest_amount) || 0)} / ${usd(parseFloat(f.principal_amount) || 0)}` },
+          ...(split ? [{ field: 'Interest months', before: '—', after: split.map(x => `${x.month}: ${usd(x.interest)}`).join(' · ') }] : []),
           ...(waived > 0 ? [{ field: 'Late fee', before: usd(waived), after: '$0.00 (waived)' }] : []),
         ],
-        payload: { kind: 'payment.record', fields: f, waivedFee: waived },
+        payload: { kind: 'payment.record', fields: f, waivedFee: waived, ...(split ? { split } : {}) },
       });
       return pendingResult(id);
     }
@@ -526,10 +538,13 @@ export async function addPayment(formData: FormData): Promise<ActionResult> {
       f.late_fee = String(waived); // the fee stands until the waiver is approved
     }
 
-    const paymentId = await insertPayment(f);
+    // A split deposit becomes one row per month; the late fee (and so any waiver) is on the first row.
+    const ids = split ? await insertPayments(splitPaymentFields(f, split)) : [await insertPayment(f)];
+    const paymentId = ids[0];
     await audit({
       actor: g.user, action: 'payment.recorded', entityType: 'payment', entityId: paymentId, loanId,
-      summary: `Recorded payment ${what} · ${label.loan_number}${waived > 0 && waiveMode === 'allow' ? ` · late fee ${usd(waived)} waived` : ''}`,
+      summary: `Recorded payment ${what} · ${label.loan_number}${split ? ` · split into ${ids.length} payments` : ''}${waived > 0 && waiveMode === 'allow' ? ` · late fee ${usd(waived)} waived` : ''}`,
+      ...(split ? { details: { payment_ids: ids, split } } : {}),
     });
 
     let result: ActionResult = { ok: true };
