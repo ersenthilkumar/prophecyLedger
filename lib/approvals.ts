@@ -5,7 +5,7 @@ import { sql } from './db';
 import { audit, type Change } from './audit';
 import { requireAllow, type CurrentUser } from './authz';
 import {
-  applyLoanTerms, applyPaymentEdit, createLoan, insertPayment, insertPayments, removePayment, splitPaymentFields,
+  applyLoanTerms, applyPaymentEdit, createLoan, insertPayment, insertPayments, removePayment, removePayments, splitPaymentFields,
   setLoanStatus, waiveLateFee, usd, type Fields, type MonthSplit,
 } from './ops';
 
@@ -51,7 +51,7 @@ type Payload =
   | { kind: 'payment.record'; fields: Fields; waivedFee: number; split?: MonthSplit[] }
   | { kind: 'payment.waive_fee'; paymentId: number; amount: number }
   | { kind: 'payment.edit'; paymentId: number; fields: Fields }
-  | { kind: 'payment.delete'; paymentId: number };
+  | { kind: 'payment.delete'; paymentId: number; paymentIds?: number[]; loanId?: number };
 
 export async function createApprovalRequest(req: {
   type: ApprovalType;
@@ -113,6 +113,10 @@ async function execute(payload: Payload, approver: CurrentUser, requesterName: s
       await applyPaymentEdit(payload.paymentId, payload.fields);
       return { text: 'Applied payment edit', entityId: payload.paymentId };
     case 'payment.delete':
+      if (payload.paymentIds?.length && payload.loanId) {
+        const ids = await removePayments(payload.paymentIds, payload.loanId);
+        return { text: `Deleted ${ids.length} payment${ids.length !== 1 ? 's' : ''}`, entityId: payload.paymentId, loanId: payload.loanId };
+      }
       await removePayment(payload.paymentId);
       return { text: 'Deleted payment', entityId: payload.paymentId };
   }

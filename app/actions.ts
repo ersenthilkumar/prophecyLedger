@@ -7,7 +7,7 @@ import { audit, diff, getAuditLog, type AuditEntry } from '@/lib/audit';
 import { createApprovalRequest } from '@/lib/approvals';
 import {
   applyBorrower, applyLoanTerms, applyPaymentEdit, createLoan, fdToFields, getBorrowerRow, getLoanLabel,
-  getLoanTerms, getPaymentRow, insertPayment, insertPayments, parseSplit, removeLoan, removePayment, setLoanStatus,
+  getLoanTerms, getPaymentRow, insertPayment, insertPayments, parseSplit, removeLoan, removePayment, removePayments, setLoanStatus,
   splitPaymentFields,
   BORROWER_LABELS, LOAN_TERM_LABELS, PAYMENT_LABELS, usd, type Fields,
 } from '@/lib/ops';
@@ -628,6 +628,54 @@ export async function deletePayment(paymentId: number, loanId: number, reason?: 
     });
     revalidatePath(`/loans/${loanId}`);
     return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** Delete several payments of one loan; when approval is required, one request covers them all. */
+export async function deletePayments(paymentIds: number[], loanId: number, reason?: string): Promise<ActionResult> {
+  try {
+    const g = await gate('payment.delete');
+    if ('denied' in g) return { ok: false, error: g.denied };
+    const ids = [...new Set(paymentIds.filter(n => Number.isInteger(n)))];
+    if (ids.length === 0) return { ok: false, error: 'No payments selected.' };
+
+    const rows = await sql`
+      SELECT p.id, p.loan_id, l.loan_number,
+             TO_CHAR(p.payment_date, 'YYYY-MM-DD') AS payment_date,
+             p.amount_paid::float AS amount_paid, p.principal_amount::float AS principal_amount,
+             p.interest_amount::float AS interest_amount, p.late_fee::float AS late_fee,
+             TO_CHAR(p.interest_month, 'YYYY-MM') AS interest_month, p.notes
+      FROM payments p JOIN loans l ON l.id = p.loan_id
+      WHERE p.id = ANY(${ids}::int[]) AND p.loan_id = ${loanId}
+      ORDER BY p.payment_date
+    `;
+    if (rows.length !== ids.length) return { ok: false, error: 'Some selected payments were not found on this loan. Reload and try again.' };
+    const total = rows.reduce((s, r) => s + (r.amount_paid as number), 0);
+    const loanNumber = rows[0].loan_number as string;
+    const n = rows.length;
+
+    if (g.mode === 'request') {
+      const id = await createApprovalRequest({
+        type: 'payment.delete', requester: g.user, loanId, reason, amount: total,
+        summary: `Reverse ${n} payment${n !== 1 ? 's' : ''} totaling ${usd(total)} · ${loanNumber}`,
+        changes: rows.map(r => ({ field: `Payment ${r.payment_date}`, before: `Posted ${usd(r.amount_paid as number)}`, after: 'Deleted' })),
+        payload: { kind: 'payment.delete', paymentId: ids[0], paymentIds: ids, loanId },
+      });
+      return pendingResult(id);
+    }
+
+    const deleted = await removePayments(ids, loanId);
+    for (const r of rows.filter(r => deleted.includes(r.id as number))) {
+      await audit({
+        actor: g.user, action: 'payment.deleted', entityType: 'payment', entityId: r.id as number, loanId,
+        summary: `Deleted payment ${usd(r.amount_paid as number)} on ${r.payment_date} · ${loanNumber} (bulk delete of ${n})`,
+        details: { snapshot: r },
+      });
+    }
+    revalidatePath(`/loans/${loanId}`);
+    return { ok: true, message: `Deleted ${deleted.length} payment${deleted.length !== 1 ? 's' : ''}.` };
   } catch (err) {
     return fail(err);
   }

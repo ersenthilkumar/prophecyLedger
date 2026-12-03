@@ -4,7 +4,7 @@ import { useState, useTransition, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
-  addPayment, updatePayment, deletePayment,
+  addPayment, updatePayment, deletePayment, deletePayments,
   updateLoanStatus, deleteLoan, updateBorrower, updateLoan,
 } from '@/app/actions';
 import type { LoanRecord, Payment, ActionResult } from '@/app/actions';
@@ -78,6 +78,7 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
   const [showAdd, setShowAdd]              = useState(false);
   const [editingPayment, setEditingPayment] = useState<Payment | null>(null);
   const [yearFilter, setYearFilter]        = useState('all');
+  const [selected, setSelected]            = useState<Set<number>>(new Set());
   const [isPending, startTransition]       = useTransition();
   const [formError, setFormError]          = useState('');
   const formRef = useRef<HTMLFormElement>(null);
@@ -249,6 +250,45 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
     startTransition(async () => {
       const res = await deletePayment(p.id, loan.id, reason);
       showResult(res, 'Failed to delete payment.');
+      router.refresh();
+    });
+  }
+
+  // Multi-select delete: only payments visible under the current year filter count as selected
+  const canDelete        = can('payment.delete');
+  const selectedPayments = filteredPayments.filter(p => selected.has(p.id));
+  const allSelected      = filteredPayments.length > 0 && selectedPayments.length === filteredPayments.length;
+
+  function toggleSelected(id: number) {
+    setSelected(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleAll() {
+    setSelected(allSelected ? new Set() : new Set(filteredPayments.map(p => p.id)));
+  }
+
+  function removeSelected() {
+    const n = selectedPayments.length;
+    if (n === 0) return;
+    const total = currency(selectedPayments.reduce((t, p) => t + p.amount_paid, 0));
+    const label = `${n} payment${n !== 1 ? 's' : ''} (${total})`;
+    if (!confirm(needsApproval('payment.delete')
+      ? `Request reversal of ${label}? An approver must confirm it.`
+      : `Delete ${label}? This cannot be undone.`)) return;
+    let reason: string | undefined;
+    if (needsApproval('payment.delete')) {
+      const r = window.prompt('Reason for reversing these payments (sent to an approver):');
+      if (r === null) return;
+      reason = r;
+    }
+    startTransition(async () => {
+      const res = await deletePayments(selectedPayments.map(p => p.id), loan.id, reason);
+      showResult(res, 'Failed to delete payments.');
+      if (res.ok) setSelected(new Set());
       router.refresh();
     });
   }
@@ -499,6 +539,24 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
             </div>
           </div>
 
+          {canDelete && selectedPayments.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-6 py-3 bg-red-50/60 border-b border-red-100">
+              <p className="text-xs font-semibold text-slate-700">
+                {selectedPayments.length} selected · {currency(selectedPayments.reduce((t, p) => t + p.amount_paid, 0))}
+              </p>
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={() => setSelected(new Set())} disabled={isPending}
+                  className="text-xs font-semibold text-slate-600 hover:text-slate-900 px-3 py-2 rounded-xl disabled:opacity-50">
+                  Clear
+                </button>
+                <button type="button" onClick={removeSelected} disabled={isPending}
+                  className="text-xs font-bold text-white bg-red-600 hover:bg-red-700 px-4 py-2 rounded-xl shadow-sm disabled:opacity-50">
+                  {needsApproval('payment.delete') ? 'Request deletion' : 'Delete selected'}
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Mobile payment cards */}
           <div className="sm:hidden">
             {payments.length === 0 ? (
@@ -513,10 +571,20 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
               <div className="py-12 text-center text-sm text-slate-400">No payments in {yearFilter}.</div>
             ) : (
               <>
+                {canDelete && (
+                  <label className="flex items-center gap-2 px-4 py-2.5 border-b border-slate-100 text-xs font-semibold text-slate-600">
+                    <input type="checkbox" checked={allSelected} onChange={toggleAll} className="w-4 h-4 accent-[#1D4ED8]" />
+                    Select all
+                  </label>
+                )}
                 <div className="divide-y divide-slate-50">
                   {filteredPayments.map((p, idx) => (
-                    <div key={p.id} className="px-4 py-4">
+                    <div key={p.id} className={`px-4 py-4 ${selected.has(p.id) ? 'bg-indigo-50/50' : ''}`}>
                       <div className="flex items-start justify-between gap-3">
+                        {canDelete && (
+                          <input type="checkbox" checked={selected.has(p.id)} onChange={() => toggleSelected(p.id)}
+                            aria-label={`Select payment of ${p.payment_date}`} className="w-4 h-4 mt-1 shrink-0 accent-[#1D4ED8]" />
+                        )}
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-2 mb-1">
                             <span className="text-[11px] font-bold text-slate-400">#{idx + 1}</span>
@@ -569,6 +637,12 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
             <table className="w-full text-sm">
               <thead>
                 <tr className="bg-slate-50/80 border-b border-slate-100">
+                  {canDelete && (
+                    <th scope="col" className="pl-5 py-3.5 w-8">
+                      <input type="checkbox" checked={allSelected} onChange={toggleAll} disabled={filteredPayments.length === 0}
+                        aria-label="Select all payments" className="w-4 h-4 accent-[#1D4ED8]" />
+                    </th>
+                  )}
                   {['#', 'Date', 'Amount Paid', 'Principal', 'Interest', 'Interest For', 'Late Fee', 'Balance After', 'Notes', ''].map(h => (
                     <th key={h} className="text-left text-[10.5px] font-bold text-slate-400 uppercase tracking-[0.08em] px-5 py-3.5 whitespace-nowrap">{h}</th>
                   ))}
@@ -577,7 +651,7 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
               <tbody>
                 {payments.length === 0 ? (
                   <tr>
-                    <td colSpan={10} className="py-20 text-center">
+                    <td colSpan={canDelete ? 11 : 10} className="py-20 text-center">
                       <div className="flex flex-col items-center gap-3 text-slate-400">
                         <svg className="w-10 h-10 text-slate-200" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1}
@@ -589,12 +663,18 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
                   </tr>
                 ) : filteredPayments.length === 0 ? (
                   <tr>
-                    <td colSpan={10} className="py-16 text-center">
+                    <td colSpan={canDelete ? 11 : 10} className="py-16 text-center">
                       <p className="text-sm text-slate-400">No payments in {yearFilter}.</p>
                     </td>
                   </tr>
                 ) : filteredPayments.map((p, idx) => (
-                  <tr key={p.id} className={`group transition-colors hover:bg-indigo-50/40 ${idx < filteredPayments.length - 1 ? 'border-b border-slate-50' : ''}`}>
+                  <tr key={p.id} className={`group transition-colors hover:bg-indigo-50/40 ${selected.has(p.id) ? 'bg-indigo-50/50' : ''} ${idx < filteredPayments.length - 1 ? 'border-b border-slate-50' : ''}`}>
+                    {canDelete && (
+                      <td className="pl-5 py-4">
+                        <input type="checkbox" checked={selected.has(p.id)} onChange={() => toggleSelected(p.id)}
+                          aria-label={`Select payment of ${p.payment_date}`} className="w-4 h-4 accent-[#1D4ED8]" />
+                      </td>
+                    )}
                     <td className="px-5 py-4 text-xs font-bold text-slate-400">{idx + 1}</td>
                     <td className="px-5 py-4 text-slate-700 font-semibold whitespace-nowrap">{p.payment_date}</td>
                     <td className="px-5 py-4 font-bold text-slate-900 whitespace-nowrap">{currency(p.amount_paid)}</td>
@@ -628,7 +708,7 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
               {filteredPayments.length > 0 && (
                 <tfoot className="border-t border-slate-100 bg-slate-50/60">
                   <tr>
-                    <td colSpan={2} className="px-5 py-3 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                    <td colSpan={canDelete ? 3 : 2} className="px-5 py-3 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                       {yearFilter === 'all' ? 'Totals' : `${yearFilter} Totals`}
                     </td>
                     <td className="px-5 py-3 font-black text-slate-900 text-sm">{currency(filteredPaid)}</td>

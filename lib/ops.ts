@@ -244,6 +244,12 @@ export async function removePayment(paymentId: number): Promise<void> {
   await sql`DELETE FROM payments WHERE id = ${paymentId}`;
 }
 
+/** Delete several payments of one loan at once; returns the ids actually deleted. */
+export async function removePayments(paymentIds: number[], loanId: number): Promise<number[]> {
+  const rows = await sql`DELETE FROM payments WHERE id = ANY(${paymentIds}::int[]) AND loan_id = ${loanId} RETURNING id`;
+  return rows.map(r => r.id as number);
+}
+
 /** Set a payment's late fee to 0 and note what was waived and by whom. */
 export async function waiveLateFee(paymentId: number, note: string): Promise<void> {
   await sql`
