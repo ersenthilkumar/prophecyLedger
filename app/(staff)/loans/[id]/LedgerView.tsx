@@ -77,7 +77,7 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
 
   const [showAdd, setShowAdd]              = useState(false);
   const [editingPayment, setEditingPayment] = useState<Payment | null>(null);
-  const [yearFilter, setYearFilter]        = useState('all');
+  const [yearFilter, setYearFilter]        = useState(() => todayYMD().slice(0, 4));
   const [selected, setSelected]            = useState<Set<number>>(new Set());
   const [isPending, startTransition]       = useTransition();
   const [formError, setFormError]          = useState('');
@@ -98,7 +98,8 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
   const isInterestOnly  = loan.loan_type?.toLowerCase().replace(/\s+/g, '_') === 'interest_only';
   const suggestedMonthly = calcMonthlyPayment(loan.loan_amount, loan.interest_rate, loan.loan_term, isInterestOnly);
 
-  const years = [...new Set(payments.map(p => p.payment_date.slice(0, 4)))].sort((a, b) => b.localeCompare(a));
+  // The current year is always offered, even before any payment is recorded in it
+  const years = [...new Set([todayYMD().slice(0, 4), ...payments.map(p => p.payment_date.slice(0, 4))])].sort((a, b) => b.localeCompare(a));
   const filteredPayments  = yearFilter === 'all' ? payments : payments.filter(p => p.payment_date.startsWith(yearFilter));
   const filteredPaid      = filteredPayments.reduce((s, p) => s + p.amount_paid, 0);
   const filteredPrincipal = filteredPayments.reduce((s, p) => s + p.principal_amount, 0);
