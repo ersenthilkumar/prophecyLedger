@@ -14,6 +14,18 @@ import { interestOwed, interestForMonth, monthKey, monthLabel, todayYMD } from '
 
 const STATUSES = ['application', 'in_review', 'approved', 'active', 'paid_off', 'defaulted'] as const;
 const DEFAULT_LATE_FEE = 50;
+/** Payments dated after this day of the month may carry a late fee. */
+const LATE_AFTER_DAY = 5;
+
+function isLateDate(date: string) {
+  const day = Number(date.slice(8, 10));
+  return day > LATE_AFTER_DAY;
+}
+
+/** The late fee that applies: only after the 5th, and only when staff choose to charge it. */
+function feeFor(date: string, charge: boolean, input: string) {
+  return isLateDate(date) && charge ? input : '0';
+}
 const LOAN_TYPES = ['Hard Money', 'Bridge', 'Conventional', 'FHA', 'VA', 'DSCR', 'Interest Only', 'Other'];
 
 const STATUS_CONFIG: Record<string, { label: string; bg: string; text: string; dot: string }> = {
@@ -111,7 +123,7 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
   const [principalInput, setPrincipal] = useState('');
   const [interestInput, setInterest]   = useState('');
   const [lateFeeInput, setLateFee]     = useState(DEFAULT_LATE_FEE.toFixed(2));
-  const [lateFeeWaived, setLateFeeWaived] = useState(false);
+  const [chargeLateFee, setChargeLateFee] = useState(false);
   const today = todayYMD();
   const [payDate, setPayDate]          = useState(today);
 
@@ -161,7 +173,7 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
     setPrincipal('');
     setInterest(dueFor(month, today).toFixed(2));
     setLateFee(DEFAULT_LATE_FEE.toFixed(2));
-    setLateFeeWaived(false);
+    setChargeLateFee(false);
     setFormError('');
     setShowAdd(true);
   }
@@ -173,13 +185,41 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
     splitAmount(amtInput, dueFor(month, payDate));
   }
 
-  // Amount paid is applied to the late fee first, then interest, then principal
-  function splitAmount(val: string, interestDue: number, fee: string = lateFeeWaived ? '0' : lateFeeInput) {
+  // Amount paid is applied to the late fee first, then interest, then principal (also on interest-only loans,
+  // where anything above the interest is a principal paydown)
+  function splitAmount(val: string, interestDue: number, fee: string = feeFor(payDate, chargeLateFee, lateFeeInput)) {
     const amt = parseFloat(val) || 0;
     const remaining = Math.max(0, amt - (parseFloat(fee) || 0));
     const interest = val ? Math.min(remaining, interestDue) : interestDue;
     setInterest(interest.toFixed(2));
-    setPrincipal(isInterestOnly ? '0.00' : Math.max(0, remaining - interest).toFixed(2));
+    setPrincipal(val ? Math.max(0, remaining - interest).toFixed(2) : '');
+  }
+
+  const isLate       = isLateDate(payDate);
+  const feeNum       = parseFloat(feeFor(payDate, chargeLateFee, lateFeeInput)) || 0;
+  const principalNum = parseFloat(principalInput) || 0;
+  const interestNum  = parseFloat(interestInput) || 0;
+  const balanceAfter = Math.round((outstanding - principalNum) * 100) / 100;
+  const overpaid     = principalNum > outstanding + 0.005;
+
+  /** Editing principal or interest directly keeps Amount Paid equal to fee + interest + principal. */
+  function syncAmount(principal: number, interest: number, fee = feeNum) {
+    setAmtInput((Math.round((fee + interest + principal) * 100) / 100).toFixed(2));
+  }
+
+  function handlePrincipalChange(val: string) {
+    setPrincipal(val);
+    syncAmount(parseFloat(val) || 0, interestNum);
+  }
+
+  function handleInterestChange(val: string) {
+    setInterest(val);
+    syncAmount(principalNum, parseFloat(val) || 0);
+  }
+
+  function setPrincipalTo(amount: number) {
+    setPrincipal((Math.round(amount * 100) / 100).toFixed(2));
+    syncAmount(amount, interestNum);
   }
 
   function handleAmountChange(val: string) {
@@ -189,21 +229,22 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
 
   function handleLateFeeChange(val: string) {
     setLateFee(val);
-    splitAmount(amtInput, interestDue, val);
+    splitAmount(amtInput, interestDue, feeFor(payDate, chargeLateFee, val));
   }
 
-  function handleWaiveChange(waived: boolean) {
-    setLateFeeWaived(waived);
-    splitAmount(amtInput, interestDue, waived ? '0' : lateFeeInput);
+  function handleChargeChange(charge: boolean) {
+    setChargeLateFee(charge);
+    splitAmount(amtInput, interestDue, feeFor(payDate, charge, lateFeeInput));
   }
 
   function handleDateChange(val: string) {
     setPayDate(val);
+    const fee = feeFor(val, chargeLateFee, lateFeeInput);
     // Follow the payment date unless the user picked a month themselves
-    if (multiMonth) { splitAmount(amtInput, sumDue(selectedMonths, val)); return; }
+    if (multiMonth) { splitAmount(amtInput, sumDue(selectedMonths, val), fee); return; }
     const month = monthTouched ? interestMonth : defaultInterestMonth(val, loan, payments);
     setInterestMonth(month);
-    splitAmount(amtInput, dueFor(month, val));
+    splitAmount(amtInput, dueFor(month, val), fee);
   }
 
   function handleSubmit(e: React.FormEvent) {
@@ -212,12 +253,14 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
     setFormError('');
     const fd = new FormData(formRef.current);
     fd.set('loan_id', String(loan.id));
-    const waivedFee = parseFloat(lateFeeInput) || 0;
-    if (lateFeeWaived) {
-      // The server applies the waiver now or sends it for approval, and writes the note
-      fd.set('late_fee', '0');
-      fd.set('late_fee_waived', String(waivedFee));
+    if (principalNum < 0 || interestNum < 0) { setFormError('Principal and interest cannot be negative.'); return; }
+    if (overpaid) { setFormError(`Principal (${currency(principalNum)}) is more than the outstanding balance of ${currency(outstanding)}.`); return; }
+    const amountNum = parseFloat(amtInput) || 0;
+    if (Math.abs(amountNum - (feeNum + interestNum + principalNum)) > 0.01) {
+      setFormError(`Amount paid (${currency(amountNum)}) must equal late fee + interest + principal (${currency(feeNum + interestNum + principalNum)}).`);
+      return;
     }
+    fd.set('late_fee', feeNum.toFixed(2));
     if (multiMonth) {
       // Spread the interest across the months oldest-first; anything beyond the total due stays on the last month
       let left = Math.round((parseFloat(interestInput) || 0) * 100) / 100;
@@ -995,7 +1038,7 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
                 </svg>
                 <p className="text-[11px] text-indigo-600">
                   {isInterestOnly ? 'Interest-only loan — ' : ''}Suggested: <strong>{currency(suggestedAmount)}</strong> · Outstanding: <strong>{currency(outstanding)}</strong>
-                  {isInterestOnly && <span className="ml-1 text-indigo-400">(principal not reduced)</span>}
+                  {isInterestOnly && <span className="ml-1 text-indigo-400">(anything above the interest pays down principal)</span>}
                 </p>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1041,8 +1084,16 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
                             : `${shortDate(monthInfo.periodStart)} – ${shortDate(monthInfo.periodEnd)}`}
                         value={`${monthInfo.days} days`}
                       />
-                      <AccrualRow label="Principal balance" value={currency(monthInfo.balance)} />
-                      <AccrualRow label={`Daily interest (${loan.interest_rate}% ÷ 365)`} value={currency(monthInfo.balance * loan.interest_rate / 100 / 365)} />
+                      {monthInfo.segments.length > 1 ? monthInfo.segments.map(seg => (
+                        <AccrualRow key={seg.from.getTime()}
+                          label={`${shortDate(seg.from)} – ${shortDate(seg.to)} · ${seg.days} days on ${currency(seg.balance)}`}
+                          value={currency(seg.balance * loan.interest_rate / 100 / 365 * seg.days)} />
+                      )) : (
+                        <>
+                          <AccrualRow label="Principal balance" value={currency(monthInfo.balance)} />
+                          <AccrualRow label={`Daily interest (${loan.interest_rate}% ÷ 365)`} value={currency(monthInfo.balance * loan.interest_rate / 100 / 365)} />
+                        </>
+                      )}
                       <AccrualRow label="Accrued interest" value={currency(monthInfo.accrued)} strong />
                       {monthInfo.paid > 0 && (
                         <AccrualRow label={`Already recorded for ${shortMonth(interestMonth)}`} value={`− ${currency(monthInfo.paid)}`} />
@@ -1089,40 +1140,70 @@ export default function LedgerView({ loan, payments: initialPayments, audit = []
                 <div>
                   <label className="block text-xs font-bold text-slate-500 mb-1.5">Principal ($)</label>
                   <input type="number" name="principal_amount" step="0.01" placeholder="0.00"
-                    value={principalInput} onChange={e => setPrincipal(e.target.value)}
+                    value={principalInput} onChange={e => handlePrincipalChange(e.target.value)} min="0" max={outstanding.toFixed(2)}
                     className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent transition-all" />
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-500 mb-1.5">Interest ($)</label>
                   <input type="number" name="interest_amount" step="0.01" placeholder="0.00"
-                    value={interestInput} onChange={e => setInterest(e.target.value)}
+                    value={interestInput} onChange={e => handleInterestChange(e.target.value)} min="0"
                     className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent transition-all" />
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-500 mb-1.5">Late Fee ($)</label>
-                  <input type="number" name="late_fee" step="0.01" placeholder="0.00"
-                    value={lateFeeInput} onChange={e => handleLateFeeChange(e.target.value)}
-                    disabled={lateFeeWaived}
+                  <input type="number" name="late_fee" step="0.01" min="0" placeholder="0.00"
+                    value={isLate && chargeLateFee ? lateFeeInput : '0.00'} onChange={e => handleLateFeeChange(e.target.value)}
+                    disabled={!isLate || !chargeLateFee}
                     className={`w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent transition-all ${
-                      lateFeeWaived ? 'bg-slate-50 text-slate-400 line-through' : 'text-slate-700'
+                      isLate && chargeLateFee ? 'text-slate-700' : 'bg-slate-50 text-slate-400'
                     }`} />
-                  <label className="mt-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-slate-500 cursor-pointer select-none">
-                    <input type="checkbox" checked={lateFeeWaived}
-                      onChange={e => handleWaiveChange(e.target.checked)}
-                      className="accent-indigo-600" />
-                    Waive late fee
-                  </label>
+                  {isLate ? (
+                    <label className="mt-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-slate-500 cursor-pointer select-none">
+                      <input type="checkbox" checked={chargeLateFee}
+                        onChange={e => handleChargeChange(e.target.checked)}
+                        className="accent-indigo-600" />
+                      Charge late fee (paid after the {LATE_AFTER_DAY}th)
+                    </label>
+                  ) : (
+                    <p className="mt-1.5 text-[11px] text-slate-400">Paid by the {LATE_AFTER_DAY}th — no late fee</p>
+                  )}
                 </div>
+              </div>
+              <div className={`rounded-xl border px-3.5 py-2.5 text-xs space-y-1.5 ${overpaid ? 'border-red-200 bg-red-50' : 'border-emerald-200 bg-emerald-50/60'}`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-emerald-900">Principal payment</span>
+                  <div className="flex items-center gap-1.5">
+                    {outstanding > 0 && (
+                      <button type="button" onClick={() => setPrincipalTo(outstanding)}
+                        className="px-2 py-1 rounded-lg text-[11px] font-semibold border border-emerald-300 bg-white text-emerald-800 hover:border-emerald-500">
+                        Pay off {currency(outstanding)}
+                      </button>
+                    )}
+                    {principalNum > 0 && (
+                      <button type="button" onClick={() => setPrincipalTo(0)}
+                        className="px-2 py-1 rounded-lg text-[11px] font-semibold border border-slate-200 bg-white text-slate-600 hover:border-slate-400">
+                        No principal
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <AccrualRow label="Balance before" value={currency(outstanding)} />
+                <AccrualRow label="Principal paid" value={`− ${currency(principalNum)}`} />
+                <div className="flex items-center justify-between pt-1.5 border-t border-emerald-200">
+                  <span className="font-bold text-emerald-900">Balance after this payment</span>
+                  <span className={`font-black ${overpaid ? 'text-red-600' : 'text-emerald-900'}`}>{currency(Math.max(0, balanceAfter))}</span>
+                </div>
+                {overpaid
+                  ? <p className="text-red-600 font-semibold">Principal is more than the outstanding balance.</p>
+                  : principalNum > 0 && <p className="text-emerald-800/70">Interest accrues on the lower balance from {payDate || 'the payment date'} on.{balanceAfter <= 0 ? ' This pays the loan off.' : ''}</p>}
               </div>
               <div>
                 <label className="block text-xs font-bold text-slate-500 mb-1.5">Notes</label>
                 <input type="text" name="notes" placeholder="e.g. Check #1234, wire transfer…"
                   className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent transition-all" />
               </div>
-              {(needsApproval('payment.record') || (lateFeeWaived && needsApproval('payment.waive_fee'))) && (
-                <ApprovalReason notice={needsApproval('payment.record')
-                  ? 'This payment will be sent for approval before it is posted.'
-                  : 'The payment will be posted now; the late fee waiver will be sent for approval.'} />
+              {needsApproval('payment.record') && (
+                <ApprovalReason notice="This payment will be sent for approval before it is posted." />
               )}
               {formError && <div className="p-3 rounded-xl bg-red-50 border border-red-100 text-red-500 text-xs">{formError}</div>}
               <div className="flex justify-between items-center pt-1">

@@ -509,6 +509,19 @@ export async function addPayment(formData: FormData): Promise<ActionResult> {
     const loanId = parseInt(f.loan_id);
     const label = await getLoanLabel(loanId);
     if (!label) return { ok: false, error: 'Loan not found.' };
+    const principal = parseFloat(f.principal_amount) || 0;
+    if (principal < 0) return { ok: false, error: 'Principal cannot be negative.' };
+    if (principal > 0) {
+      const [b] = await sql`
+        SELECT l.loan_amount::float - COALESCE(SUM(p.principal_amount), 0)::float AS balance
+        FROM loans l LEFT JOIN payments p ON p.loan_id = l.id
+        WHERE l.id = ${loanId} GROUP BY l.loan_amount
+      `;
+      const balance = Math.max(0, (b?.balance as number) ?? 0);
+      if (principal > balance + 0.005) {
+        return { ok: false, error: `Principal (${usd(principal)}) is more than the outstanding balance of ${usd(balance)}.` };
+      }
+    }
     const amount = parseFloat(f.amount_paid) || 0;
     const months = split ? split.map(x => x.month).join(', ') : f.interest_month;
     const what = `${usd(amount)} on ${f.payment_date}${months ? ` · interest for ${months}` : ''}`;

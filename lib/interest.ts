@@ -81,7 +81,10 @@ export function monthLabel(month: string): string {
   return new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 }
 export type LoanTerms   = { loan_amount: number; interest_rate: number; origination_date?: string | null };
-export type PeriodInterest = AccrualPeriod & { balance: number; accrued: number; due: number };
+/** A stretch of days at one principal balance. */
+export type BalanceSegment = { from: Date; to: Date; days: number; balance: number };
+/** `balance` is the balance on the first day; `segments` has more than one entry when principal was paid mid-period. */
+export type PeriodInterest = AccrualPeriod & { balance: number; accrued: number; due: number; segments: BalanceSegment[] };
 
 export type InterestOwed = {
   /** Completed accrual months (through the month before the payment) that still have interest unpaid. */
@@ -98,6 +101,39 @@ function balanceBefore(loan: LoanTerms, payments: PaymentLike[], dateExclusive: 
     .filter(p => p.payment_date < dateExclusive)
     .reduce((s, p) => s + p.principal_amount, 0);
   return Math.max(0, loan.loan_amount - principal);
+}
+
+/**
+ * Actual/365 interest from `start` through `end` (inclusive), on the daily principal balance:
+ * principal paid on day D lowers the balance from day D on, so a partial paydown mid-month is prorated.
+ */
+function accrueDaily(loan: LoanTerms, payments: PaymentLike[], start: Date, end: Date) {
+  const startYmd = ymd(start), endYmd = ymd(end);
+  let balance = Math.max(0, loan.loan_amount - payments
+    .filter(p => p.payment_date <= startYmd)
+    .reduce((s, p) => s + p.principal_amount, 0));
+  const opening = balance;
+  // Principal changes strictly inside the period, by date
+  const changes = new Map<string, number>();
+  for (const p of payments) {
+    if (p.principal_amount && p.payment_date > startYmd && p.payment_date <= endYmd) {
+      changes.set(p.payment_date, (changes.get(p.payment_date) ?? 0) + p.principal_amount);
+    }
+  }
+  const segments: BalanceSegment[] = [];
+  let from = start;
+  for (const date of [...changes.keys()].sort()) {
+    const d = parseYMD(date)!;
+    const to = new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1);
+    const days = Math.round((to.getTime() - from.getTime()) / 86_400_000) + 1;
+    if (days > 0) segments.push({ from, to, days, balance });
+    balance = Math.max(0, balance - changes.get(date)!);
+    from = d;
+  }
+  const days = Math.round((end.getTime() - from.getTime()) / 86_400_000) + 1;
+  if (days > 0) segments.push({ from, to: end, days, balance });
+  const accrued = round2(segments.reduce((t, x) => t + x.balance * dailyRate(loan.interest_rate) * x.days, 0));
+  return { balance: opening, accrued, segments };
 }
 
 /**
@@ -134,9 +170,8 @@ export function interestOwed(
     const collectDate = ymd(new Date(m.getFullYear(), m.getMonth() + 1, 1));
     const period = accrualPeriod(collectDate, loan.origination_date);
     if (!period || period.notStarted || period.days <= 0) continue;
-    const balance = balanceBefore(loan, payments, collectDate);
-    const accrued = accruedInterest(balance, loan.interest_rate, period.days);
-    all.push({ ...period, balance, accrued, due: accrued });
+    const { balance, accrued, segments } = accrueDaily(loan, payments, period.periodStart, period.periodEnd);
+    all.push({ ...period, balance, accrued, due: accrued, segments });
   }
 
   // Current month, accrued up to (not including) the payment date
@@ -145,12 +180,11 @@ export function interestOwed(
   const accruingDays = Math.round((pay.getTime() - accrueStart.getTime()) / 86_400_000);
   let accruing: PeriodInterest | null = null;
   if (accruingDays > 0) {
-    const balance = balanceBefore(loan, payments, paymentDate);
-    const accrued = accruedInterest(balance, loan.interest_rate, accruingDays);
+    const periodEnd = new Date(pay.getFullYear(), pay.getMonth(), pay.getDate() - 1);
+    const { balance, accrued, segments } = accrueDaily(loan, payments, accrueStart, periodEnd);
     accruing = {
-      periodStart: accrueStart,
-      periodEnd: new Date(pay.getFullYear(), pay.getMonth(), pay.getDate() - 1),
-      days: accruingDays, notStarted: false, balance, accrued, due: accrued,
+      periodStart: accrueStart, periodEnd,
+      days: accruingDays, notStarted: false, balance, accrued, due: accrued, segments,
     };
   }
 
@@ -216,7 +250,7 @@ export function interestForMonth(
   const payMonth = monthKey(pay);
   const empty = (p: Partial<MonthInterest>): MonthInterest => ({
     month, periodStart: new Date(y, m - 1, 1), periodEnd: new Date(y, m, 0), days: 0, notStarted: true,
-    balance: 0, accrued: 0, due: 0, paid: 0, partial: false, ...p,
+    balance: 0, accrued: 0, due: 0, paid: 0, partial: false, segments: [], ...p,
   });
 
   if (month <= payMonth) {
@@ -244,5 +278,6 @@ export function interestForMonth(
   return {
     month, periodStart, periodEnd, days, notStarted: false, balance, accrued,
     paid, due: Math.max(0, round2(accrued - paid)), partial: false,
+    segments: [{ from: periodStart, to: periodEnd, days, balance }],
   };
 }
